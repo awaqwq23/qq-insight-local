@@ -73,7 +73,24 @@ async function summarizeDigest({rpc,scope,begun,input,profile,model,apiKey,signa
  const capacity=Math.min(model.limits.input_tokens,model.limits.context_tokens-1024,model.limits.tpm_tokens?Math.floor(model.limits.tpm_tokens*.8)-1024:10000000);
  const room=capacity-Buffer.byteLength(system+input.question)-2048;
  if(room<2500)throw Error('本次课程核对的输入容量不足，请检查文字模型的上下文设置。');
+ const batchRoom=Math.min(room,18000);
  const batches=[];let batch=[],bytes=0,read=0,withMore=0,unreadable=0;
+ const coursework=/作业|实验(?:报告|任务|要求)|(?:提交|截止|报告).{0,20}(?:课程|实验(?!室))|(?:课程|实验(?!室)).{0,20}(?:提交|截止|报告)/;
+ const formal=/更正|延期|改为|截止|布置|老师|助教|通知|请.{0,12}提交|提交.{0,12}(?:前|时间)/;
+ function excerpt(value,max=700){
+  const text=String(value||'');
+  if(text.length<=max)return text;
+  const at=text.search(/更正|延期|改为|截止|作业|提交|实验|报告/);
+  const start=Math.max(0,at-80);
+  return (start?'…':'')+text.slice(start,start+max)+'…（原文节选）';
+ }
+ function localClues(entries){
+  return ['本批模型未完整完成，属于部分分析。以下仅为可核对的原文线索，不能确认已正式布置或仍待完成：',...entries.map(entry=>{
+   const hasEvidence=entry.messages.some(row=>coursework.test(row[3]));
+   const candidates=hasEvidence?entry.messages.filter(row=>coursework.test(row[3])||/更正|延期|改为|截止/.test(row[3])).sort((a,b)=>Number(formal.test(b[3]))-Number(formal.test(a[3]))).slice(0,3):[];
+   return entry.conversation+'：'+(candidates.length?'\n'+candidates.map(row=>'- '+row[0]+' '+row[1]+' '+(row[2]?row[2]+'：':'')+'“'+excerpt(row[3])+'”').join('\n'):'未知；本次已读材料没有可确认的作业证据。');
+  })].join('\n');
+ }
  async function report(){
   if(!batch.length)return;
   const user=JSON.stringify({question:input.question,now:begun.now,groups:batch});
@@ -81,8 +98,15 @@ async function summarizeDigest({rpc,scope,begun,input,profile,model,apiKey,signa
   const output=Math.min(16384,budget.output_tokens,model.limits.output_limit_tokens||model.limits.output_tokens,model.limits.context_tokens-incoming,model.limits.tpm_tokens?Math.floor(model.limits.tpm_tokens*.8)-incoming:16384);
   if(output<512)throw Error('课程摘要的单次回复空间不足。');
   await waitForTokens(profile,incoming+output,signal,emit);
-  const result=await meteredCall({rpc,profile,apiKey,kind:'agent',job_id:scope.run_id,chunk_idx:batches.length,estimatedInputTokens:incoming,signal,generateImpl,request:{system,user,max_tokens:output}});
-  batches.push(result.result.trim());batch=[];bytes=0;
+  let answer;
+  try{
+   const result=await meteredCall({rpc,profile,apiKey,kind:'agent',job_id:scope.run_id,chunk_idx:batches.length,estimatedInputTokens:incoming,signal,generateImpl,request:{system,user,max_tokens:output}});
+   answer=result.result.trim();
+  }catch(error){
+   if(signal.aborted||error.code!=='MODEL_INCOMPLETE')throw error;
+   answer=localClues(batch);
+  }
+  batches.push('本批候选课程：'+batch.map(entry=>entry.conversation).join('、')+'\n'+answer);batch=[];bytes=0;
  }
  for(const group of groups){
   if(signal.aborted)throw Object.assign(Error('已停止课程核对'),{code:'AI_CANCELLED'});
@@ -93,18 +117,21 @@ async function summarizeDigest({rpc,scope,begun,input,profile,model,apiKey,signa
    page=await tool('search_messages',{...args,queries:['作业','截止','实验','提交','更正','延期','改为','报告']});
    if(!page.selected_messages)page=await tool('search_messages',args);
   }
-  catch(error){if(error.code!=='TOOL_RESULT_TOO_LARGE')throw error;unreadable++;continue;}
+  catch(error){if(error.code!=='TOOL_RESULT_TOO_LARGE')throw error;unreadable++;page={messages:[],conversations:[],days:[],people:[],has_more:true};}
   if(page.conversations.some(source=>source.id!==group.id))throw Error('作业来源会话与当前课程不一致。');
   if(page.has_more)withMore++;
-  if(!page.messages.length)continue;
   const entry={conversation:group.title,category:group.category,messages:page.messages.map(row=>[page.days[row[1]],row[2],page.people[row[3]]?.name||'',row[4],row[5]?.self?'本人发出':'其他来源'])};
+  read+=entry.messages.length;
+  entry.messages.sort((a,b)=>Number(formal.test(b[3]))-Number(formal.test(a[3])));
+  const messageChars=Math.min(500,Math.max(80,Math.floor((batchRoom-1200)/18)));
+  entry.messages=entry.messages.slice(0,5).map(row=>[row[0],row[1],String(row[2]).slice(0,100),excerpt(row[3],messageChars),row[4]]);
   const size=Buffer.byteLength(JSON.stringify(entry));
-  if(size>room){unreadable++;continue;}
-  if(bytes+size>room)await report();
-  batch.push(entry);bytes+=size+2;read+=entry.messages.length;
+  if(size>batchRoom){unreadable++;entry.messages=[];}
+  if(batch.length&&(bytes+size>batchRoom||batch.length>=4))await report();
+  batch.push(entry);bytes+=Buffer.byteLength(JSON.stringify(entry))+2;
  }
  await report();
- const coverage=('已核对 '+groups.length+' 个候选群')+'，按每个会话最近最多 15 条线索整理，无关键词命中时补查近期原文，共 '+read+' 条。'+(withMore?'其中 '+withMore+' 个会话还有较早的匹配记录。':'')+(unreadable?'有 '+unreadable+' 个会话的材料超出单次读取范围。':'');
+ const coverage=('已核对 '+groups.length+' 个候选群')+'，每群读取近期最多 15 条线索，无关键词命中时补查近期原文，共 '+read+' 条；每群优先选最多 5 条给模型，每条正文最多 500 字，较小上下文会进一步缩短，节选处已标明。'+(withMore?'其中 '+withMore+' 个会话还有较早的匹配记录。':'')+(unreadable?'有 '+unreadable+' 个会话的材料超出单次读取范围。':'');
  return finish([coverage,...(batches.length?batches:['所选范围内未找到可确认的待办。'])].join('\n\n'));
 }
 module.exports={isCourseworkDigest,isInboxDigest,inboxAnswer,summarizeDigest};
