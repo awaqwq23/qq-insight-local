@@ -21,10 +21,12 @@ async function main() {
     assert.equal(request.url, '/v1/models');
     assert.equal(request.headers.authorization, 'Bearer openai-secret');
     response.setHeader('content-type', 'application/json');
-    response.end(JSON.stringify({ data: [{ id: 'gpt-test' }, { id: 'gpt-small' }] }));
+    response.end(JSON.stringify({ data: [{ id: 'gpt-test',limit:{context:64000,output:16000} }, { id: 'gpt-small',max_output_tokens:8000 }] }));
   }, async (baseUrl) => {
     const result = await discoverModels({ provider: 'openai', baseUrl, apiKey: 'openai-secret' });
     assert.deepEqual(result.models, ['gpt-small', 'gpt-test']);
+    assert.equal(result.capabilities.find(m=>m.id==='gpt-test').limits.output_limit_tokens,16000);
+    assert.equal(result.capabilities.find(m=>m.id==='gpt-small').limits.output_limit_tokens,8000);
   });
 
   await withServer((request, response) => {

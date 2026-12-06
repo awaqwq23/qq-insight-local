@@ -1,5 +1,9 @@
 # 当前架构
 
+## 0.18.15-rel · 聊天记录问答
+
+Agent 在读取本地数据后可生成自然语言回复，所有输出仍须经过范围校验；若已知分页未读完，系统会明确说明。群名单匹配严格限定在本机同账号下执行，未回复筛查与课群检索均以本地原始记录为核对基准。
+
 0.18.2-rel增加MIT自有代码许可和第三方声明。scripts/prepare-license-bundle.cjs在predist按manifest验证原文SHA256并生成build/legal，作为extraResources进入便携包；Electron原有完整Chromium声明保留。设置通过专用licenses:open IPC打开固定本地说明，不给模型或渲染层任意文件路径权限；包内实际IPC及文件一致性验证覆盖此入口。
 
 0.18.1-rel增加workspace.chat.recent，复用workspace_sessions/runs与ai_jobs按账号联表汇总主题及旧分析，过滤内部压缩和分批任务；无新表。renderer/ai-history负责分页、迟到响应防护及原session/job导航，主进程只增加此只读RPC白名单。AI聊天收紧三级导航，主题列表改为原生details菜单，正文及输入16px、减少留白；契约见src/contracts/ai-history-v1.md。

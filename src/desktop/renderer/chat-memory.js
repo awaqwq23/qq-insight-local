@@ -30,7 +30,7 @@ function renderChatContext(){
   presets.splice(3,0,['单成员画像（省费用）','@pick-member']);
  }
  $('#chat-preset-options').innerHTML=presets.map(([name,text])=>`<button type="button" data-chat-preset="${escapeHtml(text)}">${escapeHtml(name)}</button>`).join('');
- $('#chat-preset-options').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{if($('#workspace-agent-question').disabled)return;$('#chat-presets').open=false;if(button.dataset.chatPreset==='@pick-member'){openChatMemory('people');return;}$('#workspace-agent-question').value=button.dataset.chatPreset;$('#workspace-agent-question').focus();}));
+ $('#chat-preset-options').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{if($('#workspace-agent-question').disabled)return;$('#chat-presets').open=false;if(button.dataset.chatPreset==='@pick-member'){openChatMemory('people');return;}$('#workspace-agent-question').value=button.dataset.chatPreset;saveWorkspaceDraft();$('#workspace-agent-question').focus();}));
  if(cid)$('#workspace-agent-suggestions').hidden=true;
 }
 
@@ -46,8 +46,8 @@ async function refreshChatCoverage(){
 }
 
 function renderChatAttachments(){
- $('#workspace-chat-attachments').innerHTML=workspaceUI.attachments.map((file,index)=>`<span>${escapeHtml(file.filename)}<button class="text-button" type="button" data-remove-attachment="${index}" aria-label="移除附件 ${escapeHtml(file.filename)}" ${workspaceUI.busy?'disabled':''}>×</button></span>`).join('');
- $('#workspace-chat-attachments').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{workspaceUI.attachments.splice(Number(button.dataset.removeAttachment),1);renderChatAttachments();}));
+ $('#workspace-chat-attachments').innerHTML=workspaceUI.attachments.map((file,index)=>`<span>${escapeHtml(file.filename)}<button class="text-button" type="button" data-remove-attachment="${index}" aria-label="移除附件 ${escapeHtml(file.filename)}" >×</button></span>`).join('');
+ $('#workspace-chat-attachments').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{workspaceUI.attachments.splice(Number(button.dataset.removeAttachment),1);saveWorkspaceDraft();renderChatAttachments();}));
 }
 
 function closeChatMemory(){chatMemoryUI.request++;chatMemoryUI.parent=null;$('#chat-memory-dialog').close();}
@@ -99,7 +99,7 @@ async function loadChatMemoryTab(tab,more=false){
    $('#chat-memory-items').insertAdjacentHTML('beforeend',markup||(!more?`<div class="empty">${result.paused?'本会话记忆已暂停，可在Agent设置恢复。':'尚无此类记忆；分析后按证据逐步完善。'}</div>`:''));
    if(tab==='people'&&state.conversations.find(c=>c.id===cid)?.kind==='group'){
     const sections=[...$('#chat-memory-items').querySelectorAll('.chat-memory-person')].slice(-result.items.length);
-    result.items.forEach((person,index)=>{const id=person.qq||person.uid;if(!id||!sections[index])return;const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='分析此成员 / 继续完善';button.addEventListener('click',()=>{if(key!==workspaceScope()||account!==activeScope().account_id||workspaceUI.busy)return;closeChatMemory();$('#workspace-agent-question').value=`分析本群成员 QQ/UID：${id} 最近200条本人发言，仅取此成员以节省费用。重点写说话语气和措辞、从近期话题推测的兴趣（如游戏）、暂定性格倾向及习惯。已有内容先保存为阶段画像，未知维度标待补充，结合原有画像继续完善并保留依据。`;$('#workspace-agent-question').focus();});sections[index].append(button);});
+    result.items.forEach((person,index)=>{const id=person.qq||person.uid;if(!id||!sections[index])return;const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='分析此成员 / 继续完善';button.addEventListener('click',()=>{if(key!==workspaceScope()||account!==activeScope().account_id||workspaceUI.busy)return;closeChatMemory();$('#workspace-agent-question').value=`分析本群成员 QQ/UID：${id} 最近200条本人发言，仅取此成员以节省费用。重点写说话语气和措辞、从近期话题推测的兴趣（如游戏）、暂定性格倾向及习惯。已有内容先保存为阶段画像，未知维度标待补充，结合原有画像继续完善并保留依据。`;saveWorkspaceDraft();$('#workspace-agent-question').focus();});sections[index].append(button);});
    }
    $('#chat-memory-items').querySelectorAll('[data-memory-source]:not([data-bound])').forEach(button=>{button.dataset.bound='true';button.addEventListener('click',()=>{closeChatMemory();openMessageContext(button.dataset.memorySource);});});
    $('#chat-memory-items').querySelectorAll('[data-memory-action]:not([data-bound])').forEach(button=>{button.dataset.bound='true';button.addEventListener('click',async()=>{
@@ -138,7 +138,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  });
  $('#workspace-agent-attach').addEventListener('click',async()=>{
   if(workspaceUI.busy)return;const key=workspaceScope();
-  try{if(!workspaceUI.session)await createWorkspaceChat();if(key!==workspaceScope())return;const session=workspaceUI.session;const result=await window.qqInsight.pickWorkspaceAttachments({account_id:activeScope().account_id,session_id:session});if(key!==workspaceScope()||session!==workspaceUI.session)return;if(workspaceUI.attachments.length+result.items.length>4)throw new Error('每次最多4个附件，请先移除多余附件。');workspaceUI.attachments.push(...result.items);renderChatAttachments();}catch(error){if(key===workspaceScope())toast(errorMessage(error),'error');}
+  try{if(!workspaceUI.session)await createWorkspaceChat();if(key!==workspaceScope())return;const session=workspaceUI.session;const result=await window.qqInsight.pickWorkspaceAttachments({account_id:activeScope().account_id,session_id:session});if(key!==workspaceScope()||session!==workspaceUI.session)return;if(workspaceUI.attachments.length+result.items.length>4)throw new Error('每次最多4个附件，请先移除多余附件。');workspaceUI.attachments.push(...result.items);saveWorkspaceDraft();renderChatAttachments();}catch(error){if(key===workspaceScope())toast(errorMessage(error),'error');}
  });
  document.addEventListener('click',event=>{if(!$('#chat-presets').contains(event.target))$('#chat-presets').open=false;});
 });

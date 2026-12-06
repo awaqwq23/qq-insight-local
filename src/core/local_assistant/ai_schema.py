@@ -87,7 +87,7 @@ DEFAULT_GROUP = {'category':'未分类','role':'','role_source':'legacy','self_n
                  'favorite_daily_limit':10,'favorite_storage_mb':200,'schedule_minutes':0,'schedule_feature':'work',
                  'compression':'off','output_chars':500,'hierarchical':False}
 DEFAULT_BUDGET = {'per_run_tokens':100000,'daily_tokens':300000,'monthly_tokens':3000000,
-                  'output_tokens':65536,'chunk_chars':10000,'monthly_cost':0,'input_price':None,'output_price':None,'currency':'CNY','price_model':''}
+                  'output_tokens':16384,'chunk_chars':10000,'monthly_cost':0,'input_price':None,'output_price':None,'currency':'CNY','price_model':''}
 BUDGET_LIMITS = {
     'per_run_tokens':{'min':1000,'max':10000000,'label':'单次分析 Token 上限'},
     'daily_tokens':{'min':1000,'max':100000000,'label':'每日 Token 上限'},

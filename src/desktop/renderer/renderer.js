@@ -86,7 +86,7 @@ function showView(name, load=true) {
   if (name === 'ai-history') loadRecentAIHistory();
   if (name === 'settings') { loadAIBudget(); renderMediaSettings(); loadUsage(); }
   $('#page-title').textContent = {
-    dashboard: '今日概览', conversations: '消息浏览', digest: '工作概要', settings: '设置中心', favorites: '我的收藏', 'group-ai': '群 AI 工作台', 'workspace-agent':'全局 AI Agent', 'conversation-agent':'会话 AI 聊天', 'ai-history':'历史记录',
+    dashboard: '今日概览', conversations: '消息浏览', digest: '工作概要', settings: '设置中心', favorites: '我的收藏', 'group-ai': '群 AI 工作台', 'workspace-agent':'问 AI', 'conversation-agent':'会话 AI 聊天', 'ai-history':'历史记录',
   }[name];
 }
 
@@ -154,6 +154,7 @@ async function refresh() {
 }
 
 async function openConversation(id) {
+  state.messageContextReturn = null;
   state.activeConversation = id;
   $('#message-scope').value = 'conversation';
   showView('conversations');
@@ -163,6 +164,7 @@ async function openConversation(id) {
 }
 
 function resetMessagePages() {
+  state.messageContextReturn = null;
   ++state.messageRequest;
   state.messageCursors = [null];
   state.messagePage = 0;
@@ -278,7 +280,6 @@ function renderAccountRail() {
 function renderSyncActions(source) {
   const label = source?.last_imported_at ? '更新聊天记录' : '获取聊天记录';
   $('#sync-button').textContent = label;
-  $('#hero-sync').textContent = label;
 }
 
 function renderSources() {
@@ -313,10 +314,10 @@ async function discoverSources() {
     const result = await window.qqInsight.discoverSources(state.settings?.activePlatform || 'qq');
     state.sources = result.items || [];
     state.importedAccounts = result.accounts || [];
-    state.settings = result.settings || state.settings;
+    adoptSettings(result.settings);
     const accounts = uniqueAccounts();
     if (accounts.length && !accounts.some((item) => item.account_id === state.settings.activeAccountId)) {
-      state.settings = await window.qqInsight.saveSettings({ activeAccountId: accounts[0].account_id });
+      adoptSettings(await window.qqInsight.saveSettings({ activeAccountId: accounts[0].account_id }));
     }
     renderAccountRail();
     renderSources();
@@ -346,10 +347,21 @@ async function syncCurrent() {
   const source = preferredSource(state.settings?.activeAccountId);
   if (!source) {
     showView('settings');
-    toast('当前账号没有可自动更新的数据源，可在设置中手动导入数据库。');
+    showSettingsPage('data');
+    $('#database-transfer-card').scrollIntoView({ block: 'center' });
+    toast('选择已有数据库或软件备份导入；演示库也使用下方入口。');
     return;
   }
   await prepareSource(source.id);
+}
+
+async function openDemoImport() {
+  if (state.transferBusy) return;
+  showView('settings');
+  showSettingsPage('data');
+  $('#manual-format').value = 'app_db';
+  updateManualFormat();
+  await pickDatabase();
 }
 
 function updateManualFormat() {
@@ -396,7 +408,7 @@ async function importDatabase(event) {
   $('#transfer-status').textContent = '正在导入数据库，请等待；写入期间暂不可取消…';
   try {
     const result = await window.qqInsight.importDatabase(input);
-    state.settings = result.settings || state.settings;
+    adoptSettings(result.settings);
     state.activeConversation = null;
     const summary = result.status === 'merged'
       ? `合并完成：新增 ${formatNumber(result.added)} 条，保留已有 ${formatNumber(result.skipped)} 条。`
@@ -456,7 +468,7 @@ async function prepareSource(sourceId) {
       showDecryptModal(result);
       return;
     }
-    state.settings = result.settings || state.settings;
+    adoptSettings(result.settings);
     toast(importResultMessage(result), result.warnings?.length ? 'info' : 'success');
     await discoverSources();
     await refreshData();
@@ -502,7 +514,7 @@ async function confirmDecrypt() {
       syncOnline: $('#sync-online').checked,
       importMode: state.pendingSource.importMode,
     });
-    state.settings = result.settings || state.settings;
+    adoptSettings(result.settings);
     closeDecryptModal();
     toast(importResultMessage(result), result.warnings?.length ? 'info' : 'success');
     await discoverSources();
@@ -549,7 +561,7 @@ async function cancelDecrypt() {
 
 async function selectAccount(accountId) {
   if (!accountId) return;
-  state.settings = await window.qqInsight.saveSettings({ activePlatform: 'qq', activeAccountId: accountId });
+  adoptSettings(await window.qqInsight.saveSettings({ activePlatform: 'qq', activeAccountId: accountId }));
   state.activeConversation = null;
   groupAI.request++; groupAI.conversation = null;
   resetWorkspaceChats();
@@ -568,7 +580,7 @@ function renderPlatformOptions() {
 }
 
 async function switchPlatform(platform) {
-  state.settings = await window.qqInsight.saveSettings({ activePlatform: platform });
+  adoptSettings(await window.qqInsight.saveSettings({ activePlatform: platform }));
   state.activeConversation = null;
   groupAI.request++; groupAI.conversation = null;
   resetWorkspaceChats();
@@ -586,9 +598,9 @@ async function switchPlatform(platform) {
 async function saveAccountSettings() {
   const id = state.settings?.activeAccountId;
   if (!id) return toast('请先扫描并选择一个 QQ 账号。', 'error');
-  state.settings = await window.qqInsight.saveSettings({
+  adoptSettings(await window.qqInsight.saveSettings({
     account: { id, alias: $('#account-alias').value },
-  });
+  }));
   toast('账号设置已安全保存。', 'success');
   await discoverSources();
 }
@@ -596,6 +608,24 @@ async function saveAccountSettings() {
 function currentModelProfile() {
   const id = state.editingModelProfileId || state.settings?.activeModelProfileId;
   return state.settings?.modelProfiles.find((item) => item.id === id) || state.settings?.modelProfiles[0];
+}
+
+// A server snapshot must not drop a model profile the user is still drafting in the editor.
+// Without this, a background scan or account switch silently removes the unsaved profile and
+// the next save would overwrite whichever profile happens to be first in the list.
+function adoptSettings(next, { drop = [] } = {}) {
+  if (!next) return state.settings;
+  const previous = state.settings;
+  const incoming = { ...next, modelProfiles: Array.isArray(next.modelProfiles) ? next.modelProfiles.slice() : [] };
+  if (Array.isArray(previous?.modelProfiles) && incoming.modelProfiles.length) {
+    const known = new Set(incoming.modelProfiles.map((item) => item.id));
+    const dropped = new Set(drop);
+    for (const profile of previous.modelProfiles) {
+      if (profile?.id && !known.has(profile.id) && !dropped.has(profile.id)) incoming.modelProfiles.push(profile);
+    }
+  }
+  state.settings = incoming;
+  return state.settings;
 }
 
 function resetModelCatalog() {
@@ -679,9 +709,12 @@ async function saveModelProfile() {
   if (!profile) return;
   ++capacityUI.request;
   const edit=settingsUI.textVersion;
+  // Always save into the profile the editor is showing, never into whichever profile happens
+  // to be first after a background settings refresh.
+  const targetId=state.editingModelProfileId||profile.id;
   const saved = await window.qqInsight.saveSettings({
     modelProfile: {
-      id: profile.id,
+      id: targetId,
       name: $('#model-name').value,
       provider: $('#model-provider').value,
       protocol:$('#model-protocol').value,
@@ -691,8 +724,8 @@ async function saveModelProfile() {
       limits: capacityFields(),
     },
   });
-  const current=currentModelProfile(),unchanged=state.editingModelProfileId===profile.id&&edit===settingsUI.textVersion;
-  state.settings=saved;
+  const current=currentModelProfile(),unchanged=state.editingModelProfileId===targetId&&edit===settingsUI.textVersion;
+  adoptSettings(saved);
   if(current&&!state.settings.modelProfiles.some(item=>item.id===current.id))state.settings.modelProfiles.push(current);
   if(unchanged){state.editingModelProfileId=state.settings.activeModelProfileId;renderModelProfiles();$('#model-edit-status').textContent='已保存并用于分析，输出额度已同步';}
   else $('#model-edit-status').textContent='提交的配置已保存；当前输入还有未保存修改。';
@@ -717,8 +750,9 @@ async function discoverModelOptions() {
       apiKey: $('#model-api-key').value,
     });
     if(!current())return;
+    if(result.settings)adoptSettings(result.settings);
     $('#model-options').innerHTML = result.models.map((model) => `<option value="${escapeHtml(model)}"></option>`).join('');
-    state.modelCatalog = { profileId: profile.id, models: result.models, capabilities:result.capabilities,baseUrl:$('#model-base-url').value,provider:$('#model-provider').value, page: 0 };
+    state.modelCatalog = { profileId: profile.id, models: result.models, capabilities:result.capabilities,baseUrl:$('#model-base-url').value,provider:$('#model-provider').value,key:selected.key, page: 0 };
     if (!$('#model-id').value && result.models.length === 1) $('#model-id').value = result.models[0];
     renderModelCatalog();
     await refreshModelLimits();
@@ -756,7 +790,7 @@ async function deleteModelProfile() {
   const id = profile?.id;
   if (profile?.builtIn) return toast('OpenAI 与 Anthropic 默认配置不可删除。');
   if (!id || state.settings.modelProfiles.length <= 2) return toast('至少保留 OpenAI 与 Anthropic 默认配置。');
-  state.settings = await window.qqInsight.saveSettings({ deleteModelProfileId: id });
+  adoptSettings(await window.qqInsight.saveSettings({ deleteModelProfileId: id }), { drop: [id] });
   state.editingModelProfileId = state.settings.activeModelProfileId;
   renderModelProfiles();
   toast('模型配置已删除。', 'success');
@@ -764,19 +798,13 @@ async function deleteModelProfile() {
 
 document.addEventListener('DOMContentLoaded', async () => {
   $('#manual-format').addEventListener('change', updateManualFormat);
+  $('#import-demo-database').addEventListener('click', openDemoImport);
   $('#pick-database').addEventListener('click', pickDatabase);
   $('#manual-import-form').addEventListener('submit', importDatabase);
   $('#export-database').addEventListener('click', exportDatabase);
   document.querySelectorAll('.nav-item').forEach((node) => node.addEventListener('click', () => showView(node.dataset.view)));
   document.querySelectorAll('[data-go]').forEach((node) => node.addEventListener('click', () => showView(node.dataset.go)));
-  document.querySelectorAll('.platform-option').forEach((node) => node.addEventListener('click', () => switchPlatform(node.dataset.platform)));
-  document.querySelectorAll('.platform-switch[data-platform]').forEach((node) => node.addEventListener('click', () => switchPlatform(node.dataset.platform)));
-  $('.platform-more').addEventListener('click', () => {
-    showView('settings');
-    toast('更多聊天软件将通过独立适配器接入。');
-  });
   $('#sync-button').addEventListener('click', syncCurrent);
-  $('#hero-sync').addEventListener('click', syncCurrent);
   $('#scan-sources').addEventListener('click', () => discoverSources());
   $('#sidebar-scan').addEventListener('click', () => discoverSources());
   $('#open-licenses').addEventListener('click',async()=>{try{await window.qqInsight.openLicenses();}catch(error){toast(errorMessage(error),'error');}});
@@ -843,7 +871,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         $('#cancel-decrypt').textContent = '导入中，暂不可取消';
       }
     });
-    state.settings = await window.qqInsight.getSettings();
+    adoptSettings(await window.qqInsight.getSettings());
+    if (state.settings.activePlatform !== 'qq') adoptSettings(await window.qqInsight.saveSettings({ activePlatform: 'qq' }));
     $('#message-page-size').value = state.settings.messagePageSize || 100;
     renderPlatformOptions();
     renderModelProfiles();

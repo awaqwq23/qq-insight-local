@@ -187,9 +187,18 @@ class AITest(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT count(*) FROM messages').fetchone()[0],0)
 
     def test_schedule_disabled_and_confirmed_memory(self):
-        self.ai.save_group('group-a','a',{'schedule_minutes':5,'schedule_feature':'profile'})
+        self.assertFalse(next(item for item in self.ai.catalog()['items'] if item['id']=='profile')['schedulable'])
+        with self.assertRaises(CoreError):self.ai.save_group('group-a','a',{'schedule_minutes':5,'schedule_feature':'profile'})
+        self.ai.save_group('group-a','a',{'schedule_minutes':5,'schedule_feature':'work'})
         with self.app.storage.connect() as conn:conn.execute('UPDATE ai_schedules SET next_at=0')
         self.assertEqual(len(self.ai.schedules()['items']),1)
+        self.assertEqual(self.ai.schedules()['items'],[])
+        with self.app.storage.connect() as conn:
+            settings=json.loads(conn.execute("SELECT settings_json FROM ai_group_settings WHERE conversation_id='group-a'").fetchone()[0])
+            settings.update(schedule_minutes=5,schedule_feature='profile')
+            conn.execute("UPDATE ai_group_settings SET settings_json=? WHERE conversation_id='group-a'",(json.dumps(settings),))
+            conn.execute("UPDATE ai_schedules SET feature='profile',next_at=0 WHERE conversation_id='group-a'")
+        self.assertEqual(self.ai.get_group('group-a','a')['schedule_minutes'],0)
         self.assertEqual(self.ai.schedules()['items'],[])
         self.complete(self.prepare('profile'))
         item=self.ai.history('group-a','a')['items'][0]

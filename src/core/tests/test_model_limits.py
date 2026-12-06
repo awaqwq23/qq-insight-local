@@ -9,25 +9,26 @@ class ModelLimitsTest(AITest):
             for i in range(3):self.add_message(conn,f'live-output-{i}','group-a','合成详细消息。'*400,300+i)
         model={**MODEL,'limits':{'context_tokens':1000000,'output_tokens':65536,'output_limit_tokens':393216}}
         job=self.ai.prepare('group-a','a','summary',model,{'limit':100})
-        first=self.ai.next_chunk(job['job_id']);self.assertEqual(first['max_tokens'],65536)
+        first=self.ai.next_chunk(job['job_id']);self.assertEqual(first['max_tokens'],16384)
         self.ai.commit_chunk(job['job_id'],first['attempt'],self.output(first),{'input_tokens':10,'output_tokens':10})
         self.ai.save_budget({'output_tokens':131072})
-        second=self.ai.next_chunk(job['job_id']);self.assertFalse(second['done']);self.assertEqual(second['max_tokens'],131072)
+        second=self.ai.next_chunk(job['job_id']);self.assertFalse(second['done']);self.assertEqual(second['max_tokens'],16384)
         self.ai.fail(job['job_id'],attempt=second['attempt'],known_not_sent=True)
         self.assertEqual(self.ai.budget()['daily_used'],20)
 
-    def test_long_output_passes_core_budget_and_request_without_old_16k_clamp(self):
+    def test_large_saved_output_obeys_application_cap_in_request_and_reservation(self):
         self.ai.save_budget({'output_tokens':65536,'per_run_tokens':1000000,'daily_tokens':1000000})
         model={**MODEL,'limits':{'context_tokens':1000000,'output_tokens':65536,'output_limit_tokens':393216,'basis':'official'}}
         job=self.ai.prepare('group-a','a','profile',model,{'limit':100})
         request=self.ai.next_chunk(job['job_id'])
-        self.assertEqual(request['max_tokens'],65536)
-        self.assertGreater(self.ai.budget()['daily_used'],65536)
+        self.assertEqual(request['max_tokens'],16384)
+        self.assertGreater(self.ai.budget()['daily_used'],16384)
+        self.assertLess(self.ai.budget()['daily_used'],65536)
         self.ai.fail(job['job_id'],attempt=request['attempt'],known_not_sent=True)
         self.assertEqual(self.ai.budget()['daily_used'],0)
 
     def test_large_output_setting_persists_and_boundaries_are_validated(self):
-        self.assertEqual(self.ai.budget()['output_tokens'],65536)
+        self.assertEqual(self.ai.budget()['output_tokens'],16384)
         self.ai.save_budget({'output_tokens':393216})
         self.assertEqual(self.ai.budget()['output_tokens'],393216)
         with self.assertRaises(CoreError):self.ai.save_budget({'output_tokens':1000001})

@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('qqInsight', {
   cancelAI: () => ipcRenderer.invoke('ai:cancel'),
   runWorkspaceAgent: input => ipcRenderer.invoke('workspace:run',input),
   pickWorkspaceAttachments: input => ipcRenderer.invoke('workspace:attachments.pick',input),
-  cancelWorkspaceAgent: () => ipcRenderer.invoke('workspace:cancel'),
+  cancelWorkspaceAgent: input => ipcRenderer.invoke('workspace:cancel', input),
   workspaceAgentStatus: () => ipcRenderer.invoke('workspace:status'),
   workspaceArtifact: input => ipcRenderer.invoke('workspace:artifact',input),
   onWorkspaceProgress: listener => {const handler=(_,payload)=>listener(payload);ipcRenderer.on('workspace:progress',handler);return ()=>ipcRenderer.removeListener('workspace:progress',handler);},

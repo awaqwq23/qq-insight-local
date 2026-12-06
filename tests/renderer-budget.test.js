@@ -24,9 +24,9 @@ app.whenReady().then(async()=>{
   assert.equal(await js(`return qa.saves.at(-1).output_tokens;`),65536);
   assert.equal(await js(`return $('#budget-output').max;`),'1000000');
   await js(`state.settings.modelProfiles=[{id:'synthetic',limits:{output_tokens:4096}}];state.settings.activeModelProfileId='synthetic';renderAIBudget(qa.budget);`);
-  assert.match(await js(`return $('#budget-effective-output').textContent;`),/预算 65,536.*当前模型 4,096.*实际单次最多 4,096/);
+  assert.match(await js(`return $('#budget-effective-output').textContent;`),/预算 65,536.*当前模型 4,096.*每次独立上限 4,096/);
   await js(`state.settings.modelProfiles[0].limits.output_tokens=65536;renderAIBudget(qa.budget);`);
-  assert.match(await js(`return $('#budget-effective-output').textContent;`),/实际单次最多 65,536/);
+  assert.match(await js(`return $('#budget-effective-output').textContent;`),/每次独立上限 16,384.*同一对话不共享.*3000–10000只作篇幅建议/);
   const failure=await js(`qa.fail=true;await saveAIBudget();return {status:$('#ai-budget-status').textContent,disabled:$('#budget-use-maximum').disabled};`);
   assert.match(failure.status,/预算未保存.*合成保存失败/);assert.equal(failure.disabled,false);
   const stale=await js(`qa.fail=false;qa.delay=true;qa.before={...qa.budget,daily_tokens:300000};const load=loadAIBudget();await saveAIBudget(null,true);qa.resolve();await load;return $('#budget-daily').value;`);

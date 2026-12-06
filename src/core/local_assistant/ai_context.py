@@ -2,7 +2,29 @@
 import json,re
 from .ai_prompts import encode
 from .ai_compression import pack
+from .errors import CoreError
 SMALL_CONTEXT_BYTES=16000
+
+
+def normalize_summary_result(result,messages):
+    """Bind compact summaries to their source conversations without model-generated citations."""
+    if not isinstance(result,dict) or 'items' in result:return result,None
+    groups={m['conversation_id'] for m in messages}
+    if 'summaries' in result:
+        summaries=result['summaries']
+        if not isinstance(summaries,list) or len(summaries)>1000:raise CoreError('AI_OUTPUT_INVALID','上下文总结须为会话总结数组。')
+        by_group={}
+        for entry in summaries:
+            if not isinstance(entry,dict) or not isinstance(entry.get('conversation_id'),str) or entry['conversation_id'] not in groups:raise CoreError('AI_EVIDENCE_INVALID','总结会话不属于本次已读取来源。')
+            cid=entry['conversation_id'];text=entry.get('summary')
+            if cid in by_group or not isinstance(text,str) or not text.strip():raise CoreError('AI_OUTPUT_INVALID','会话总结须非空且不能重复。')
+            by_group[cid]=text
+    elif isinstance(result.get('summary'),str) and len(groups)==1:
+        by_group={next(iter(groups)):result['summary']}
+    else:raise CoreError('AI_OUTPUT_INVALID','多个来源会话须分别提供简短总结。')
+    if sum(len(v) for v in by_group.values())>100000:raise CoreError('AI_OUTPUT_INVALID','上下文总结内容过大，未保存此结果。')
+    combined=next(iter(by_group.values())) if len(by_group)==1 else '\n'.join(f'{cid}: {text}' for cid,text in by_group.items())
+    return {'summary':combined,'items':[]},by_group
 
 
 def candidates(conn,account_id,selected,reuse_key=None,min_savings=0):

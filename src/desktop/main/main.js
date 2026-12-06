@@ -157,11 +157,11 @@ app.whenReady().then(async () => {
     if (error) throw new Error(error);
   }));
   let capacityController=null;
-  aiCoordinator = registerAI({ ipcMain, rpc, settings: () => settingsStore, window: () => mainWindow, ipcSafe, busy: () => Boolean(activeSourceOperation)||Boolean(capacityController)||Boolean(workspaceCoordinator?.status().running) });
-  workspaceCoordinator=registerWorkspaceAgent({ipcMain,rpc,settings:()=>settingsStore,window:()=>mainWindow,ipcSafe,busy:()=>Boolean(activeSourceOperation)||Boolean(capacityController)||Boolean(aiCoordinator?.status().running),dialog,shell});
+  aiCoordinator = registerAI({ ipcMain, rpc, settings: () => settingsStore, window: () => mainWindow, ipcSafe, busy: () => Boolean(activeSourceOperation)||Boolean(capacityController) });
+  workspaceCoordinator=registerWorkspaceAgent({ipcMain,rpc,settings:()=>settingsStore,window:()=>mainWindow,ipcSafe,busy:()=>Boolean(activeSourceOperation),dialog,shell});
   ipcMain.handle('settings:get', () => settingsStore.publicValue());
   ipcMain.handle('settings:save', ipcSafe((_, input) => outputSettings.saveSettings(input)));
-  ipcMain.handle('model:limits',(_,input={})=>limitsFor({provider:String(input.provider||''),baseUrl:String(input.baseUrl||''),model:String(input.model||'')}));
+  ipcMain.handle('model:limits',(_,input={})=>limitsFor(settingsStore.withDiscoveredLimits({provider:String(input.provider||''),baseUrl:String(input.baseUrl||''),model:String(input.model||''),apiKey:String(input.apiKey||'')||settingsStore.getModelApiKey(String(input.profileId||''))})));
   ipcMain.handle('model:cancel-capacity',()=>{capacityController?.abort();return {cancelled:Boolean(capacityController)};});
   ipcMain.handle('model:test-capacity',ipcSafe(async(_,input={})=>{
     if(capacityController||aiCoordinator.status().running)throw new Error('请等待当前 AI 分析或容量测试完成。');
@@ -171,11 +171,14 @@ app.whenReady().then(async () => {
   }));
   ipcMain.handle('model:discover', ipcSafe(async (_, input = {}) => {
     const apiKey = String(input.apiKey || '') || settingsStore.getModelApiKey(String(input.profileId || ''));
-    return discoverModels({
+    const configuration={
       provider: String(input.provider || 'openai-compatible'),
       baseUrl: String(input.baseUrl || ''),
       apiKey,
-    });
+    };
+    const result=await discoverModels(configuration);
+    settingsStore.recordModelCatalog(configuration,result);
+    return {...result,settings:settingsStore.publicValue()};
   }));
   ipcMain.handle('model:pricing',()=>({text:officialPrice(settingsStore.data.modelProfiles.find(p=>p.id===settingsStore.data.activeModelProfileId)),vision:officialPrice(settingsStore.data.mediaProfiles.vision),speech:officialPrice(settingsStore.data.mediaProfiles.speech)}));
   ipcMain.handle('model:discover-media',ipcSafe(async(_,kind)=>{

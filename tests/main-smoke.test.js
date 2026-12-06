@@ -64,7 +64,7 @@ app.on('browser-window-created',(_,win)=>{
    assert.equal(result.version,JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version);assert.equal(result.features,8);assert.equal(result.role,'第一组组长');assert.equal(result.scope,'synthetic-group');assert.equal(result.blocked,true);
    assert.equal(result.privateBlocked,11);assert.equal(result.ledgerEmpty,true);assert.equal(result.mediaForms,2);assert.deepEqual(result.pricingKeys,['text','vision','speech']);
    assert.equal(result.savedMaximum,true);assert.equal(result.dailyBudget,100000000);assert.equal(result.outputBudget,65536);
-   assert.equal(result.outputSaved,true);assert.equal(result.linkedOutput,131072);
+   assert.equal(result.outputSaved,true);assert.equal(result.linkedOutput,16384);
    assert.equal(result.compression,'strong');assert.equal(result.outputChars,1234);
    assert.equal(result.scopedChat,true);assert.equal(result.chatSaved,true);assert.equal(result.chatPrivateBlocked,true);assert.equal(result.recentOpened,true);
    assert.equal(result.licensesOpened,true);assert.equal(licensePaths.length,1);

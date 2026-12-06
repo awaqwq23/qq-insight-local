@@ -97,8 +97,14 @@ async function loadFavorites(append = false) {
 }
 
 async function openMessageContext(messageId) {
+  const previous = state.messageContextReturn || {
+    scope: activeScope(), conversation: state.activeConversation,
+    filters: Object.fromEntries(['scope', 'query', 'sender', 'direction', 'mode', 'order'].map(name => [name, $('#message-' + name).value])),
+    page: state.messagePage, cursors: state.messageCursors.slice(),
+  };
   showView('conversations');
   resetMessagePages();
+  state.messageContextReturn = previous;
   const request = ++state.messageRequest;
   const scope = activeScope();
   $('#message-list').innerHTML = '<div class="message-empty">正在定位消息上下文…</div>';
@@ -110,8 +116,17 @@ async function openMessageContext(messageId) {
     $('#message-query').value = '';
     $('#message-sender').value = '';
     $('#message-direction').value = '';
-    $('#message-header').innerHTML = `<div><h2>${escapeHtml(result.conversation.title)}</h2><p class="muted">已定位目标记录，显示附近消息</p></div><button id="leave-context" class="outline-button">返回完整会话</button>`;
-    $('#leave-context').addEventListener('click', () => openConversation(result.conversation.id));
+    $('#message-header').innerHTML = `<div><h2>${escapeHtml(result.conversation.title)}</h2><p class="muted">已定位目标记录，显示附近消息</p></div><button id="leave-context" class="outline-button">返回搜索结果</button>`;
+    $('#leave-context').addEventListener('click', async () => {
+      const saved = state.messageContextReturn;
+      if (!saved || saved.scope.account_id !== activeScope().account_id || saved.scope.platform !== activeScope().platform) return;
+      state.messageContextReturn = null;
+      state.activeConversation = saved.conversation;
+      for (const [name, value] of Object.entries(saved.filters)) $('#message-' + name).value = value;
+      state.messageCursors = saved.cursors;
+      renderConversations(state.conversations);
+      await loadMessages(saved.page);
+    });
     $('#message-page-state').textContent = `消息上下文 · ${result.items.length} 条`;
     renderMessages(result.items, $('#message-list'));
     const target = [...$('#message-list').querySelectorAll('[data-message-id]')].find(node => node.dataset.messageId === result.target_id);
@@ -152,7 +167,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#favorites-more').addEventListener('click', () => loadFavorites(true));
   $('#open-favorites-folder').addEventListener('click', () => window.qqInsight.openFavoritesFolder().catch(error => toast(errorMessage(error), 'error')));
   $('#save-history-settings').addEventListener('click', async () => {
-    try { state.settings = await window.qqInsight.saveSettings({ messagePageSize: Number($('#message-page-size').value) }); resetMessagePages(); await loadMessages(); toast('分页设置已保存'); } catch (error) { toast(errorMessage(error), 'error'); }
+    try { adoptSettings(await window.qqInsight.saveSettings({ messagePageSize: Number($('#message-page-size').value) })); resetMessagePages(); await loadMessages(); toast('分页设置已保存'); } catch (error) { toast(errorMessage(error), 'error'); }
   });
   $('#repair-messages').addEventListener('click', async event => {
     event.target.disabled = true;

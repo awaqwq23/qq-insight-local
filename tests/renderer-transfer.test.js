@@ -22,7 +22,11 @@ app.whenReady().then(async () => {
         discoverSources: async () => ({items:[],accounts:[{account_id:'synthetic',account_label:'合成离线账号',offline:true}],settings}),
         rpc: async method => method === 'system.health' ? {message_count:205} : method === 'dashboard.overview' ? {recent_conversations:[],message_count:205} : {items:[]},
       };
-      showView('settings');showSettingsPage('data');
+      showView('settings');showSettingsPage('models');
+      await syncCurrent();
+      const noSourceData=settingsUI.page==='data'&&!$('#settings-data').hidden;
+      $('#import-demo-database').click();await new Promise(resolve=>setTimeout(resolve,20));
+      const demoPicked=$('#manual-format').value==='app_db'&&state.manualFile?.format==='app_db'&&!$('#manual-import').disabled;
       $('#manual-format').value='qq_encrypted'; updateManualFormat();
       const encryptedKeyVisible=getComputedStyle($('#manual-key-field')).display !== 'none';
       await pickDatabase(); $('#manual-key').value='0123456789abcdef';
@@ -38,8 +42,9 @@ app.whenReady().then(async () => {
       await importDatabase();
       const recovered=!state.transferBusy && !$('#manual-import').disabled && $('#transfer-status').textContent.includes('不兼容');
       $('#toast').className='toast';
-      return {requests,encryptedKeyVisible,importStatus,offlineAccount,hidden,invalidated,exportStatus,recovered};
+      return {noSourceData,demoPicked,requests,encryptedKeyVisible,importStatus,offlineAccount,hidden,invalidated,exportStatus,recovered};
     })()`);
+    assert.equal(result.noSourceData,true);assert.equal(result.demoPicked,true);
     assert.equal(result.encryptedKeyVisible, true);
     assert.equal(result.requests[0].format, 'qq_encrypted');
     assert.equal(result.requests[0].databaseKey, '0123456789abcdef');
