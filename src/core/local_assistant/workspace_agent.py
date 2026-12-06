@@ -8,6 +8,7 @@ from .errors import CoreError
 from .ai import MESSAGE_COLUMNS,projection,encode,digest,now,integer
 from .ai_compression import pack
 from . import ai_context
+from .private_reply_status import private_reply_status
 
 SMALL_CONTEXT_BYTES=ai_context.SMALL_CONTEXT_BYTES
 
@@ -17,6 +18,7 @@ TOOLS=[
  {'name':'people','arguments':{'query':'姓名或完整QQ/UID','limit':'1-30'},'purpose':'解析人物标识；不得按相同昵称合并不同QQ'},
  {'name':'read_context','arguments':{'conversation_ids':['明确会话ID'],'sender':'精确QQ/UID，可空','query':'正文关键词，可空','start':'北京时间对应Unix秒，可省','end':'不含结束，Unix秒，可省','limit':'1-1000','offset':'0起','prefer_cache':'true/false','unread_only':'true时只读未分析或已变化消息'},'purpose':'短记录直接原文，长记录优先有效上下文，新增材料按需压缩。不清晰时prefer_cache=false定向回查。unread_only排除已处理及本轮已读，offset=0继续；普通分页按next_offset，has_more不代表全量。逐字文件用export_messages回源。'},
  {'name':'search_messages','arguments':{'kind':'c2c私聊/group群聊/空为当前允许范围','start':'Unix秒，可省','end':'不含结束，Unix秒，可省','queries':'可空；多个正文关键词按或匹配','direction':'incoming/outgoing/空为全部','sender':'精确QQ/UID，可空','limit':'1-1000，按next_offset分页','offset':'0起','prefer_cache':'false强制原文；短记录自动原文'},'purpose':'一次检索当前允许范围的所有会话，不需逐个打开或先列170个私聊。先按时间筛选活跃记录，再可按关键词/方向定位邀请、问题及回答；空queries读取时间窗内全部消息。逐字文件由export_messages回源，需要核对时prefer_cache=false读原文。'},
+ {'name':'private_reply_status','arguments':{'start':'包含的Unix秒，优先本轮time_boundaries.requested.start','end':'不含的Unix秒，优先本轮time_boundaries.requested.end','limit':'每页1-100个会话','offset':'0起'},'purpose':'私聊未回复问题先用此SQL查询，按时间排序各活跃私聊最后收发方向、后续是否已发出、候选总数和精确覆盖/最新记录时间。仅元数据；最后收到不代表必须回复，重要事项按需回read_context。无需分页通读所有消息。'},
  {'name':'statistics','arguments':{'conversation_ids':['会话ID'],'sender':'精确QQ/UID，可空','start':'Unix秒，可省','end':'Unix秒，可省'},'purpose':'按原记录SQL精确统计人数、发言次数及时间范围，不用摘要估计'},
  {'name':'export_order','arguments':{'conversation_ids':['会话ID'],'start':'Unix秒','end':'Unix秒','title':'文件名标题'},'purpose':'按原记录时间正序导出真正xlsx，一条消息一行，只有人名一列；同秒按本地ID稳定排序，不能声称有更细先后'},
  {'name':'write_markdown','arguments':{'title':'文件名标题','content':'Markdown完整内容','evidence_ids':['r开头来源编号']},'purpose':'生成本地md文件，分析结论应引用已读来源；不能写任意路径'},
@@ -65,6 +67,7 @@ for _tool in TOOLS:
     if _tool['name']=='people':_properties['limit']['maximum']=30
     if _tool['name']=='chat_history':_properties['limit']['maximum']=10
     _required=['conversation_ids'] if 'conversation_ids' in _properties else []
+    if _tool['name']=='private_reply_status':_required=['start','end']
     if _tool['name']=='people':_required=['query']
     if _tool['name']=='write_markdown':_required=['title','content','evidence_ids']
     if _tool['name']=='export_messages':_required=['title','sections']
@@ -409,6 +412,7 @@ class WorkspaceAgent:
             run=self._run(conn,run_id,account_id,True);context=json.loads(run['context_json'])
             if len(json.loads(run['events_json']))>=100:raise CoreError('AGENT_STEP_LIMIT','本次工具步骤达到上限。')
             if name=='chat_history':result=self._chat_history(conn,run,args,context)
+            elif name=='private_reply_status':result=private_reply_status(conn,self.service,account_id,context,args)
             elif name=='attachments':
                 files=self._allowed_attachments(conn,run);result={'items':files[:100],'truncated':len(files)>100}
             elif name in ('memory','update_memory','update_agent','update_self'):
