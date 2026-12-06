@@ -8,6 +8,7 @@ from .errors import CoreError
 from .ai import MESSAGE_COLUMNS,projection,encode,digest,now,integer
 from .ai_compression import pack
 from . import ai_context
+from .student_roster import roster_target, student_roster
 
 SMALL_CONTEXT_BYTES=ai_context.SMALL_CONTEXT_BYTES
 
@@ -278,6 +279,7 @@ class WorkspaceAgent:
             session=self._session(conn,session_id,account_id);chain=self.session_chain(conn,session)
             if conversation_id and session['conversation_id']!=conversation_id:raise CoreError('SCOPE_NOT_ALLOWED','对话不属于当前聊天会话。')
             conversation_id=session['conversation_id']
+            card_target=roster_target(question) if not attachment_ids else None
             attachment_ids=[] if attachment_ids is None else attachment_ids
             if not isinstance(attachment_ids,list) or len(attachment_ids)>4 or any(not isinstance(key,str) for key in attachment_ids):raise CoreError('INVALID_PARAMS','每次最多4个附件。')
             files=[]
@@ -303,7 +305,7 @@ class WorkspaceAgent:
             allowed=[r for r in previous if set(json.loads(r['context_json']).get('allowed_kinds',['group','c2c'])).issubset(kinds)]
             task=task_context(question,[r for r in task_rows if set(json.loads(r['context_json']).get('allowed_kinds',['group','c2c'])).issubset(kinds)])
             history=[];size=0
-            for row in reversed(allowed):
+            for row in reversed(allowed) if card_target is None else ():
                 item={'turn_id':row['id'],'question':row['question'],'answer':json.loads(row['answer_json']).get('answer','')}
                 item['attachments']=[{'attachment_id':e['result'].get('attachment_id'),'filename':e['result'].get('filename'),'description':e['result'].get('description','')[:1500],'truncated':e['result'].get('has_more',False) or len(e['result'].get('description',''))>1500,'next_offset':e['result'].get('next_offset',0)} for e in json.loads(row['events_json']) if e['name']=='inspect_attachment'][-4:]
                 cost=len(encode(item).encode())
@@ -325,14 +327,32 @@ class WorkspaceAgent:
                 counts=conn.execute("SELECT count(*) messages,count(DISTINCT conversation_id) conversations FROM messages WHERE account_id=? AND platform='qq' AND sent_at>=? AND sent_at<? AND conversation_id IN (SELECT id FROM conversations WHERE account_id=? AND kind='c2c')",(account_id,start,end,account_id)).fetchone()
                 source_scope={'kind':'c2c','start':start,'end':end,'messages':counts['messages'],'conversations':counts['conversations'],'notice':'只需批量检索指定日期活跃的私聊记录，无需逐个打开全部历史联系人。'}
             run_id=uuid.uuid4().hex;stamp=now();context={'refs':{},'hashes':{},'inspected':{},'allowed_kinds':kinds,'conversation_id':conversation_id,'profile_task':profile_task,'image_target':image_target,'task':task,'source_scope':source_scope}
+            if card_target is not None:context['student_card_target']=card_target
             conn.execute('INSERT INTO workspace_runs VALUES(?,?,?,?,?,?,?,?,?,?)',(run_id,account_id,question.strip(),'running','[]',encode(context),'{}',stamp,stamp,''))
             conn.execute('INSERT INTO workspace_turns VALUES(?,?,?)',(run_id,session_id,parent))
             conn.executemany('INSERT INTO workspace_run_attachments VALUES(?,?)',[(run_id,f['id']) for f in files])
             conn.execute('UPDATE workspace_sessions SET head_id=?,title=?,updated_at=? WHERE id=?',(run_id,question.strip()[:60] if session['title']=='新对话' and not parent else session['title'],stamp,session_id))
+        if card_target is not None:
+            return {'run_id':run_id,'session_id':session_id,'student_card_query':True}
         with self.storage.connect() as conn:
             memory=self.service.chat_memory.prompt_context(conn,account_id,conversation_id,kinds,question)
         return {'task':task,'source_scope':source_scope,'image_target':image_target,'attachments':files,'memory_context':memory,'conversation_id':conversation_id,'run_id':run_id,'session_id':session_id,'now':local.isoformat(timespec='minutes'),'allowed_kinds':kinds,'time_boundaries':{'requested':requested,'now':int(local.timestamp()),'today_start':int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()),'last_7_days_start':int(local.timestamp())-7*86400},'tools':TOOLS,'previous_turns':history,
                 'context_notice':{'saved_turns':len(previous),'provided_turns':len(history),'scope_filtered':len(previous)-len(allowed),'older_turns':len(allowed)-len(history),'history_tool':'chat_history；只含当前对话当前分支，旧r编号不适用于本轮'}}
+
+    def student_cards(self,run_id,account_id):
+        with self.storage.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            run=self._run(conn,run_id,account_id,True)
+            context=json.loads(run['context_json'])
+            if 'student_card_target' not in context:
+                raise CoreError('SCOPE_NOT_ALLOWED','本轮没有请求群名片名单。')
+            answer,counts=student_roster(self.service,conn,account_id,context)
+            self._event(conn,run,context,'student_cards',counts)
+            stamp=now()
+            conn.execute("UPDATE workspace_runs SET status='completed',answer_json=?,updated_at=? WHERE id=?",(encode({'answer':answer}),stamp,run_id))
+            session_id=conn.execute('SELECT session_id FROM workspace_turns WHERE run_id=?',(run_id,)).fetchone()[0]
+            conn.execute('UPDATE workspace_sessions SET updated_at=? WHERE id=?',(stamp,session_id))
+        return {'run_id':run_id,'session_id':session_id,'status':'completed','answer':answer,'artifacts':[]}
 
     def _filter(self,account_id,args,allowed_kinds,conversation_id='',all_conversations=False):
         groups=args.get('conversation_ids')
@@ -770,7 +790,7 @@ class WorkspaceAgent:
     def _history_item(self,row):
         with self.storage.connect() as conn:files=[dict(f) for f in conn.execute('SELECT a.id,a.filename,a.mime,length(a.data) bytes FROM workspace_attachments a JOIN workspace_run_attachments l ON l.attachment_id=a.id WHERE l.run_id=? AND a.account_id=?',(row['id'],row['account_id']))]
         return {**{k:row[k] for k in ('id','question','status','created_at','error')},'attachments':files,'answer':json.loads(row['answer_json']).get('answer',''),'source_messages':len(json.loads(row['context_json']).get('hashes',{})),
-                'steps':[{'name':e['name'],'at':e['at'],'error':e['result'].get('error',''),**{k:e['result'][k] for k in ('selected_messages','reused_messages','raw_messages','compressed_messages','missing_images','notes','validation_notes','reading_mode','short_context') if k in e['result']}} for e in json.loads(row['events_json'])],'artifacts':self.artifacts(row['account_id'],row['id'])}
+                'steps':[{'name':e['name'],'at':e['at'],'error':e['result'].get('error',''),**{k:e['result'][k] for k in ('member_count','batches','selected_messages','reused_messages','raw_messages','compressed_messages','missing_images','notes','validation_notes','reading_mode','short_context') if k in e['result']}} for e in json.loads(row['events_json'])],'artifacts':self.artifacts(row['account_id'],row['id'])}
 
     def history(self,account_id,limit=20):
         if not account_id or not integer(limit,1,50):raise CoreError('INVALID_PARAMS','历史参数无效。')

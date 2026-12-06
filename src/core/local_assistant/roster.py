@@ -26,6 +26,38 @@ def roster_scope(service, account_id, conversation_id, platform='qq'):
     return {'account_id': account_id, 'group_qq': group['peer_qq'], 'title': group['display_name'] or group['title']}
 
 
+def historical_member_rows(conn, account_id, group, platform='qq'):
+    """Read historical speaker rows in the member CSV column order."""
+    profiles = {}
+    for row in conn.execute('SELECT * FROM qq_profiles WHERE account_id=? ORDER BY identity_key', (account_id,)):
+        for key in (row['uid'], row['qq']):
+            if key:
+                profiles[key] = row
+    members = {}
+    uid_numbers = {}
+    for row in conn.execute("SELECT DISTINCT sender_key,sender_qq FROM messages WHERE account_id=? AND platform=? AND conversation_id=? AND sender_key<>'' AND sender_qq<>''", (account_id, platform, group['id'])):
+        uid_numbers.setdefault(row['sender_key'], set()).add(row['sender_qq'])
+    # Old rows without separated names stay unknown until source reimport.
+    for row in conn.execute("SELECT sender_key,sender_qq,sender_name,sender_nickname,sender_card FROM messages WHERE account_id=? AND platform=? AND conversation_id=? AND direction<>'system' ORDER BY sent_at DESC,id DESC", (account_id, platform, group['id'])):
+        uid, qq = row['sender_key'] or '', row['sender_qq']
+        profile = profiles.get(uid) or profiles.get(qq)
+        qq = qq or (profile['qq'] if profile else '')
+        numbers = uid_numbers.get(uid, set())
+        if not qq and len(numbers) == 1: qq = next(iter(numbers))
+        if not uid and not qq:
+            continue
+        key = ('qq', qq) if qq else ('uid', uid)
+        member = members.setdefault(key, [group['peer_qq'], group['display_name'] or group['title'], qq, uid, '', '', '', '已导入聊天中的发言成员，非完整／实时群成员名单'])
+        if not member[4]: member[4] = row['sender_nickname']
+        if not member[5]: member[5] = row['sender_card']
+        if not member[6]: member[6] = row['sender_name']
+    for member in members.values():
+        profile = profiles.get(member[3]) or profiles.get(member[2])
+        if not member[4] and profile:
+            member[4] = profile['nickname']
+    return list(members.values())
+
+
 def export_roster(service, path, account_id, kind, conversation_id, platform, online=None, cache_stamp=None):
     if platform != 'qq' or not isinstance(account_id, str) or not account_id.strip() or kind not in ('groups', 'members', 'full_members', 'cached_members'):
         raise CoreError('INVALID_PARAMS', '请选择 QQ 账号和有效的名单类型。')
@@ -83,34 +115,7 @@ def export_roster(service, path, account_id, kind, conversation_id, platform, on
                 note = '已从QQ群官网读取并核对全部分页，包含未发言成员；名单可能随成员进退变化。'
             else:
                 header = ['群号', '群显示名称', 'QQ号', 'UID', 'QQ原昵称', '群名片（群内备注）', '历史显示名称', '数据范围']
-                profiles = {}
-                for row in conn.execute('SELECT * FROM qq_profiles WHERE account_id=? ORDER BY identity_key', (account_id,)):
-                    for key in (row['uid'], row['qq']):
-                        if key:
-                            profiles[key] = row
-                members = {}
-                uid_numbers = {}
-                for row in conn.execute("SELECT DISTINCT sender_key,sender_qq FROM messages WHERE account_id=? AND platform=? AND conversation_id=? AND sender_key<>'' AND sender_qq<>''", (account_id, platform, conversation_id)):
-                    uid_numbers.setdefault(row['sender_key'], set()).add(row['sender_qq'])
-                # Old rows without separated names stay unknown until source reimport.
-                for row in conn.execute("SELECT sender_key,sender_qq,sender_name,sender_nickname,sender_card FROM messages WHERE account_id=? AND platform=? AND conversation_id=? AND direction<>'system' ORDER BY sent_at DESC,id DESC", (account_id, platform, conversation_id)):
-                    uid, qq = row['sender_key'] or '', row['sender_qq']
-                    profile = profiles.get(uid) or profiles.get(qq)
-                    qq = qq or (profile['qq'] if profile else '')
-                    numbers = uid_numbers.get(uid, set())
-                    if not qq and len(numbers) == 1: qq = next(iter(numbers))
-                    if not uid and not qq:
-                        continue
-                    key = ('qq', qq) if qq else ('uid', uid)
-                    member = members.setdefault(key, [group['peer_qq'], group['display_name'] or group['title'], qq, uid, '', '', '', '已导入聊天中的发言成员，非完整／实时群成员名单'])
-                    if not member[4]: member[4] = row['sender_nickname']
-                    if not member[5]: member[5] = row['sender_card']
-                    if not member[6]: member[6] = row['sender_name']
-                for member in members.values():
-                    profile = profiles.get(member[3]) or profiles.get(member[2])
-                    if not member[4] and profile:
-                        member[4] = profile['nickname']
-                rows = list(members.values())
+                rows = historical_member_rows(conn, account_id, group, platform)
                 note = '仅含已导入聊天中的发言成员，可能含已退群成员；昵称和群名片取最近非空缓存，不代表实时状态。缺失字段留空；旧数据请先重新导入或更新 QQ 记录。'
         with tempfile.TemporaryDirectory(prefix='roster-', dir=destination.parent) as folder:
             staged = Path(folder) / 'roster.csv'

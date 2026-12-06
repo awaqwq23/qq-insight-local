@@ -33,15 +33,18 @@ function createWorkspaceAgent({rpc,settings,progress=()=>{},generateImpl=generat
  const emit=message=>progress({...status(),message});
  async function run(input){
   if(active)throw new Error('全局Agent正在处理任务，请等待或取消。');
-  const store=settings(),profile=store.data.modelProfiles.find(p=>p.id===store.data.activeModelProfileId),apiKey=profile&&store.getModelApiKey(profile.id);
-  if(!profile?.model||!apiKey)throw new Error('请先在设置保存可用的逻辑分析模型。');
+  const store=settings(),profile=store.data.modelProfiles.find(p=>p.id===store.data.activeModelProfileId);
   if(!input?.account_id||input.account_id!==store.data.activeAccountId)throw new Error('请在当前账号中启动任务。');
   if((store.data.activePlatform||'qq')!=='qq')throw new Error('全局Agent当前只支持QQ本地工作区。');
   const controller=new AbortController();active={id:'',session_id:input.session_id||'',account_id:input.account_id,controller};
   try{
-   const model=modelDescriptor(profile);
-   const begun=await rpc('workspace.begin',{account_id:input.account_id,question:input.question,session_id:input.session_id||'',edit_run_id:input.edit_run_id||'',conversation_id:input.conversation_id||'',attachment_ids:input.attachment_ids||[],context_bytes:Math.max(2000,Math.min(60000,Math.floor((model.limits.context_tokens-(model.limits.output_tokens||4096)-Buffer.byteLength(FULL_SYSTEM)-8000)*.4)))});active.id=begun.run_id;active.session_id=begun.session_id;
+   const model=profile?.model?modelDescriptor(profile):null;
+   const begun=await rpc('workspace.begin',{account_id:input.account_id,question:input.question,session_id:input.session_id||'',edit_run_id:input.edit_run_id||'',conversation_id:input.conversation_id||'',attachment_ids:input.attachment_ids||[],context_bytes:model?Math.max(2000,Math.min(60000,Math.floor((model.limits.context_tokens-(model.limits.output_tokens||4096)-Buffer.byteLength(FULL_SYSTEM)-8000)*.4))):60000});active.id=begun.run_id;active.session_id=begun.session_id;
    const scope={run_id:active.id,account_id:input.account_id};
+   if(controller.signal.aborted)throw Object.assign(new Error('已取消全局Agent任务。'),{code:'AI_CANCELLED',knownNotSent:true});
+   if(begun.student_card_query===true){emit('正在核对本地群名片名单…');return await rpc('workspace.student_cards',scope);}
+   const apiKey=profile&&store.getModelApiKey(profile.id);
+   if(!model||!apiKey)throw new Error('请先在设置保存可用的逻辑分析模型。');
    const tape=[];const failures=new Map();let corrected=false,emptyRetry=false,badJSON=0,incompleteCorrections=0;
    const attachmentChars=Math.max(500,Math.min(6000,Math.floor((model.limits.context_tokens-(model.limits.output_tokens||4096)-Buffer.byteLength(FULL_SYSTEM+JSON.stringify(begun)+input.question)-8192)/(4*Math.max(1,begun.attachments?.length||0)))));
    const inspectAttachment=async(id,offset=0)=>{

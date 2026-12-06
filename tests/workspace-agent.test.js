@@ -8,6 +8,27 @@ function compressionResponse(input){
  return {result:JSON.stringify({summary:'合成压缩上下文，保留会话与发言者来源。',items:[...groups.values()].map(ref=>({title:'合成主题',body:'提交安排和确认，细节需回查原文。',evidence_ids:[ref]})),group_memory:[...groups].map(([cid,ref])=>({conversation_id:cid,body:'合成任务安排与交流。',evaluation:'合成样本有限。',evidence_ids:[ref]}))}),usage:{input_tokens:30,output_tokens:20}};
 }
 async function main(){
+ for(const profile of [null,{id:'tiny',model:'synthetic',provider:'openai-compatible',baseUrl:'https://example.test/v1',limits:{context_tokens:1024,output_tokens:512,basis:'manual'}}]){
+  const calls=[];let modelCalls=0,rosterQuery=true;
+  const result={status:'completed',session_id:'roster-chat',answer:'已核对本地群名片。',steps:[{name:'student_cards',member_count:3,batches:1}],artifacts:[]};
+  const local=createWorkspaceAgent({settings:()=>({data:{activeAccountId:'synthetic',modelProfiles:profile?[profile]:[],activeModelProfileId:profile?.id},getModelApiKey:()=>{assert.equal(rosterQuery,false,'local roster skips key access');return '';}}),generateImpl:async()=>{modelCalls++;throw new Error('local roster must not call a model');},rpc:async(method,params)=>{
+   calls.push({method,params});
+   if(method==='workspace.begin')return {run_id:'roster-run',session_id:'roster-chat',student_card_query:rosterQuery};
+   if(method==='workspace.student_cards')return result;
+   if(method==='workspace.finish')return {};
+   throw new Error('Unexpected RPC '+method);
+  }});
+  assert.equal(await local.run({account_id:'synthetic',session_id:'roster-chat',question:'查看本地群名片名单'}),result);
+  assert.equal(modelCalls,0);
+  assert.deepEqual(calls.map(call=>call.method),['workspace.begin','workspace.student_cards']);
+  assert.deepEqual(calls[1].params,{run_id:'roster-run',account_id:'synthetic'});
+  await assert.rejects(local.run({account_id:'foreign',question:'查看本地群名片名单'}),/当前账号/);
+  assert.equal(calls.length,2,'account validation runs before local RPCs');
+  rosterQuery=false;
+  await assert.rejects(local.run({account_id:'synthetic',question:'普通问答'}),/保存可用的逻辑分析模型/);
+  assert.equal(modelCalls,0);
+  assert.equal(calls.at(-1).method,'workspace.finish','ordinary missing-model failures are persisted');
+ }
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-agent-'));const seeded=cp.spawnSync(python,['tests/workspace-fixture.py',dir,'--autonomy'],{encoding:'utf8',windowsHide:true});assert.equal(seeded.status,0,seeded.stderr);
  const core=cp.spawn(python,['src/core/assistant_core.py','--data-dir',dir],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let id=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message),{code:r.error.code})):p.resolve(r.result);});
