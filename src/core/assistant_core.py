@@ -30,6 +30,7 @@ def dispatch(service: AssistantService, method: str, params: dict[str, Any]) -> 
         "system.health": service.health,
         "ai.catalog": service.ai.catalog,
         "workspace.begin": service.workspace_agent.begin,
+        "workspace.student_cards": service.workspace_agent.student_cards,
         "workspace.chat.create": service.workspace_agent.create_session,
         "workspace.chat.list": service.workspace_agent.list_sessions,
         "workspace.chat.recent": service.workspace_agent.recent_chats,
