@@ -96,8 +96,9 @@ async function loadFavorites(append = false) {
   } catch {} 
 }
 
-async function openMessageContext(messageId) {
-  const previous = state.messageContextReturn || {
+async function openMessageContext(messageId, fromAnswer) {
+  const previous = (!fromAnswer && state.messageContextReturn) || {
+    fromAnswer,
     scope: activeScope(), conversation: state.activeConversation,
     filters: Object.fromEntries(['scope', 'query', 'sender', 'direction', 'mode', 'order'].map(name => [name, $('#message-' + name).value])),
     page: state.messagePage, cursors: state.messageCursors.slice(),
@@ -107,37 +108,56 @@ async function openMessageContext(messageId) {
   state.messageContextReturn = previous;
   const request = ++state.messageRequest;
   const scope = activeScope();
-  $('#message-list').innerHTML = '<div class="message-empty">正在定位消息上下文…</div>';
+  const origin=previous.fromAnswer;
+  const returnLabel=origin?'返回问答':'返回搜索结果';
+  const returnHtml='<button id="leave-context" class="outline-button" type="button"'+(origin?' data-answer-return':'')+'>'+returnLabel+'</button>';
+  const bindReturn=()=>$('#leave-context').addEventListener('click',async()=>{
+    const saved=state.messageContextReturn;
+    if(saved!==previous||saved.scope.account_id!==activeScope().account_id||saved.scope.platform!==activeScope().platform)return;
+    state.messageRequest++;state.messageContextReturn=null;
+    state.activeConversation=saved.conversation;
+    for(const [name,value] of Object.entries(saved.filters))$('#message-'+name).value=value;
+    state.messageCursors=saved.cursors;
+    renderConversations(state.conversations);
+    if(!origin){await loadMessages(saved.page);return;}
+    if(workspaceScope()!==origin.chatScope||workspaceUI.session!==origin.session)return;
+    showView(workspaceUI.conversation?'conversation-agent':'workspace-agent',false);
+    const history=$('#workspace-agent-history');
+    history.scrollTop=origin.scroll;
+    const button=[...history.querySelectorAll('[data-source-ref]')].find(b=>b.dataset.sourceRun===origin.run&&b.dataset.sourceRef===origin.reference);
+    if(button){
+     history.scrollTop+=button.getBoundingClientRect().top-history.getBoundingClientRect().top-origin.buttonTop;
+     button.focus({preventScroll:true});
+    }else $('#workspace-agent-question').focus({preventScroll:true});
+    await loadMessages(saved.page);
+  });
+  if(origin){$('#message-header').innerHTML=returnHtml;bindReturn();$('#leave-context').focus();}
+  $('#message-list').innerHTML='<div class="message-empty">正在定位消息上下文…</div>';
   try {
-    const result = await rpc('message.context', { ...scope, message_id: messageId, limit: state.settings?.messagePageSize || 100, order: $('#message-order').value });
-    if (request !== state.messageRequest || scope.account_id !== activeScope().account_id) return;
-    state.activeConversation = result.conversation.id;
-    $('#message-scope').value = 'conversation';
-    $('#message-query').value = '';
-    $('#message-sender').value = '';
-    $('#message-direction').value = '';
-    $('#message-header').innerHTML = `<div><h2>${escapeHtml(result.conversation.title)}</h2><p class="muted">已定位目标记录，显示附近消息</p></div><button id="leave-context" class="outline-button">返回搜索结果</button>`;
-    $('#leave-context').addEventListener('click', async () => {
-      const saved = state.messageContextReturn;
-      if (!saved || saved.scope.account_id !== activeScope().account_id || saved.scope.platform !== activeScope().platform) return;
-      state.messageContextReturn = null;
-      state.activeConversation = saved.conversation;
-      for (const [name, value] of Object.entries(saved.filters)) $('#message-' + name).value = value;
-      state.messageCursors = saved.cursors;
-      renderConversations(state.conversations);
-      await loadMessages(saved.page);
-    });
+    const options={limit:state.settings?.messagePageSize||100,order:$('#message-order').value};
+    const result=fromAnswer?await rpc('workspace.chat.source',{account_id:scope.account_id,session_id:origin.session,run_id:origin.run,reference:origin.reference,...options}):
+      await rpc('message.context',{...scope,message_id:messageId,...options});
+    if(request!==state.messageRequest||scope.account_id!==activeScope().account_id||scope.platform!==activeScope().platform)return;
+    state.activeConversation=result.conversation.id;
+    $('#message-scope').value='conversation';$('#message-query').value='';$('#message-sender').value='';$('#message-direction').value='';
+    $('#message-header').innerHTML='<div><h2>'+escapeHtml(result.conversation.title)+'</h2><p class="muted">已定位目标记录，显示附近消息</p></div>'+returnHtml;
+    bindReturn();if(origin)$('#leave-context').focus({preventScroll:true});
     $('#message-page-state').textContent = `消息上下文 · ${result.items.length} 条`;
     renderMessages(result.items, $('#message-list'));
     const target = [...$('#message-list').querySelectorAll('[data-message-id]')].find(node => node.dataset.messageId === result.target_id);
     target?.classList.add('context-target');
-    target?.scrollIntoView({ block: 'center' });
+    if(origin&&target){
+      const list=$('#message-list');
+      $('#message-header').scrollIntoView({block:'nearest'});
+      const rect=target.getBoundingClientRect();
+      list.scrollTop+=rect.top-list.getBoundingClientRect().top-Math.max(0,(list.clientHeight-rect.height)/2);
+    }else target?.scrollIntoView({ block: 'center' });
 
     renderConversations(state.conversations);
     if (result.conversation.kind === 'group') {
       if (!state.conversations.some(item => item.id === result.conversation.id)) state.conversations.push(result.conversation);
     }
-    attachConversationActions(result.conversation.id);
+    if(!origin)attachConversationActions(result.conversation.id);
   } catch { if (request === state.messageRequest) $('#message-list').innerHTML = '<div class="message-empty">无法定位这条消息，请重新选择账号或刷新线索。</div>'; }
 }
 

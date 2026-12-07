@@ -90,8 +90,11 @@ async function loadWorkspaceSession(older=false){
   ]);
   if(token!==workspaceUI.request||key!==workspaceScope()||session!==workspaceUI.session)return;
   workspaceUI.detached=(status?.runs||[]).filter(run=>run.account_id===scope.account_id&&run.session_id===session&&!workspaceUI.runs.has(run.client_id)).map(run=>({scope:key,session,clientId:run.client_id,message:run.message,queued:run.queued}));
-  const atBottom=container.scrollHeight-container.scrollTop-container.clientHeight<48;
-  const items=result.items.map(run=>run.status==='running'?{...run,answer:'正在思考中…'}:run);
+  const scroll=container.scrollTop,oldHeight=container.scrollHeight;
+  const atBottom=oldHeight-scroll-container.clientHeight<48;
+  const newHistory=!workspaceUI.turns.length;
+  const activeBefore=workspaceUI.turns.some(turn=>['thinking','running'].includes(turn.status));
+  const items=result.items.map(run=>run.status==='running'?{...run,answer:status?.runs?.find(task=>task.run_id===run.id)?.message||'正在处理这次提问…'}:run);
   if(older)workspaceUI.turns=[...items,...workspaceUI.turns];
   else{
    const local=workspaceSessionRuns().filter(run=>run.turn&&!items.some(turn=>run.runId&&turn.id===run.runId)).map(run=>run.turn);
@@ -102,7 +105,12 @@ async function loadWorkspaceSession(older=false){
   $('#workspace-chat-branch-field').hidden=result.branches.length<=1;
   $('#workspace-chat-branch').innerHTML=result.branches.map(branch=>`<option value="${escapeHtml(branch.id)}">${escapeHtml(new Date(branch.created_at).toLocaleString('zh-CN'))} · ${escapeHtml(branch.question.slice(0,36))}</option>`).join('');
   workspaceUI.head=result.session.head_id;$('#workspace-chat-branch').value=workspaceUI.head;
-  renderWorkspaceTurns();refreshChatCoverage();$('#workspace-agent-suggestions').hidden=workspaceUI.turns.length>0||!!workspaceUI.conversation;renderWorkspaceControls();if(!older&&atBottom)container.scrollTop=container.scrollHeight;
+  renderWorkspaceTurns();refreshChatCoverage();$('#workspace-agent-suggestions').hidden=workspaceUI.turns.length>0||!!workspaceUI.conversation;renderWorkspaceControls();if(older)container.scrollTop=scroll+container.scrollHeight-oldHeight;
+  else if(newHistory||activeBefore&&atBottom){
+   const turn=container.querySelector('.agent-chat-turn:last-child');
+   const anchor=turn&&turn.offsetHeight>container.clientHeight?turn.querySelector('.agent-assistant-message'):turn;
+   if(anchor)container.scrollTop+=anchor.getBoundingClientRect().top-container.getBoundingClientRect().top-12;
+  }else container.scrollTop=scroll;
  }catch(error){if(token===workspaceUI.request&&key===workspaceScope())$('#workspace-agent-status').textContent=errorMessage(error);}
  finally{if(token===workspaceUI.request)container.setAttribute('aria-busy','false');}
 }
@@ -127,10 +135,29 @@ function renderChatAnswer(text){
  return out.join('');
 }
 
+function renderCitedAnswer(run){
+ const answer=run.answer||run.error||(run.status==='running'?'正在读取当前对话与聊天工作区…':'');
+ const citations=(run.citations||[]).map(c=>({...c,at:answer.indexOf(c.quote)})).filter(c=>c.quote&&c.at>=0).sort((a,b)=>a.at-b.at);
+ if(!citations.length)return renderChatAnswer(answer);
+ const parts=[];let offset=0;
+ for(const c of citations){
+  if(c.at<offset)continue;
+  parts.push(renderChatAnswer(answer.slice(offset,c.at)));
+  parts.push('<div class="workspace-quotation">'+renderChatAnswer(c.quote)+'<button type="button" class="text-button" data-source-run="'+escapeHtml(run.id)+'" data-source-ref="'+escapeHtml(c.reference)+'">查看原消息</button></div>');
+  offset=c.at+c.quote.length;
+ }
+ parts.push(renderChatAnswer(answer.slice(offset)));return parts.join('');
+}
+
 function renderWorkspaceTurns(){
  const container=$('#workspace-agent-history');
- container.innerHTML=workspaceUI.turns.map(run=>`<article class="agent-chat-turn"><div class="agent-user-message"><span>你</span><p>${escapeHtml(run.question)}</p><div class="chat-attachments">${(run.attachments||[]).map(file=>`<span>▧ ${escapeHtml(file.filename)}</span>`).join('')}</div><button class="text-button" type="button" data-edit-workspace="${escapeHtml(run.id)}" ${workspaceUI.busy?'disabled':''}>修改问题</button></div><div class="agent-assistant-message"><div class="agent-answer-heading"><strong>QQ Insight</strong><small>${escapeHtml(({thinking:'正在思考中',running:'正在处理…',completed:'',needs_input:'待补充',partial:'部分结果',failed:'失败',cancelled:'已取消',interrupted:'已中断'})[run.status]||'')}</small></div><div class="workspace-answer">${renderChatAnswer(run.answer||run.error||(run.status==='running'?'正在读取当前对话与聊天工作区…':''))}</div>${run.steps.length?`<details><summary>${run.steps.some(step=>step.name==='student_cards')?'核对 '+formatNumber(run.steps.filter(step=>step.name==='student_cards').reduce((count,step)=>count+(step.member_count||0),0))+' 位成员':'读取 '+formatNumber(run.source_messages||0)+' 条来源消息'} · 查看过程</summary><ol>${run.steps.map(step=>`<li>${escapeHtml(({student_cards:'核对本地群名片名单',chat_history:'回读本对话',conversations:'检索会话',people:'查找人物',read_context:'读取记录与上下文',search_messages:'批量检索聊天',export_messages:'导出消息原文',statistics:'原记录统计',export_order:'导出发言顺序',write_markdown:'生成Markdown',images:'检索图片',inspect_image:'读取图片像素',analyze_members:'分批完善成员阶段画像',compress_context:'保存压缩上下文',memory_validation:'人物观察校验',save_image:'保存图片',memory:'读取记忆',update_memory:'更新记忆',update_agent:'保存会话设定',update_self:'保存我的设置',attachments:'查找附件',inspect_attachment:'阅读附件'})[step.name]||step.name)}${step.name==='student_cards'?'：'+formatNumber(step.member_count||0)+' 位成员，'+formatNumber(step.batches||0)+' 批':''}${step.selected_messages!==undefined?'：'+formatNumber(step.selected_messages)+' 条，复用 '+formatNumber(step.reused_messages||0)+' 条，'+(step.short_context||step.reading_mode==='original'?'原文读取 ':'待压缩 ')+formatNumber(step.raw_messages||0)+' 条':''}${step.compressed_messages!==undefined?'：'+formatNumber(step.compressed_messages)+' 条已保存':''}${step.missing_images?' · 跳过缺图 '+formatNumber(step.missing_images)+' 张':''}${step.notes?.length||step.validation_notes?.length?' · 跳过 '+formatNumber((step.notes||step.validation_notes).length)+' 条无效人物观察':''}${step.error?'：'+escapeHtml(step.error):''}</li>`).join('')}</ol></details>`:''}<div class="workspace-artifacts">${run.artifacts.map(file=>`<div><strong>${escapeHtml(file.filename)}</strong> <small>${formatNumber(file.bytes)} 字节</small><button class="text-button" data-workspace-artifact="${escapeHtml(file.artifact_id)}" data-action="open">打开</button><button class="text-button" data-workspace-artifact="${escapeHtml(file.artifact_id)}" data-action="save">另存为</button></div>`).join('')}</div><div class="agent-turn-actions"><button class="text-button" type="button" data-retry-workspace="${escapeHtml(run.id)}" ${workspaceUI.busy?'disabled':''}>重新生成</button>${['failed','cancelled','interrupted'].includes(run.status)?`<button class="text-button" type="button" data-delete-workspace="${escapeHtml(run.id)}">删除失败记录（保留账本）</button>`:''}</div></div></article>`).join('')||'<div class="agent-chat-empty"><h3>想聊些什么？</h3><p>本对话自动保存，可以随时回来继续。</p></div>';
+ container.innerHTML=workspaceUI.turns.map(run=>`<article class="agent-chat-turn"><div class="agent-user-message"><span>你</span><p>${escapeHtml(run.question)}</p><div class="chat-attachments">${(run.attachments||[]).map(file=>`<span>▧ ${escapeHtml(file.filename)}</span>`).join('')}</div><button class="text-button" type="button" data-edit-workspace="${escapeHtml(run.id)}" ${workspaceUI.busy?'disabled':''}>修改问题</button></div><div class="agent-assistant-message"><div class="agent-answer-heading"><strong>QQ Insight</strong><small>${escapeHtml(({thinking:'正在思考中',running:'正在处理…',completed:'',needs_input:'待补充',partial:'部分结果',failed:'失败',cancelled:'已取消',interrupted:'已中断'})[run.status]||'')}</small></div><div class="workspace-answer">${renderCitedAnswer(run)}</div>${run.steps.length?`<details><summary>${run.steps.some(step=>step.name==='student_cards')?'核对 '+formatNumber(run.steps.filter(step=>step.name==='student_cards').reduce((count,step)=>count+(step.member_count||0),0))+' 位成员':'读取 '+formatNumber(run.source_messages||0)+' 条来源消息'} · 查看过程</summary><ol>${run.steps.map(step=>`<li>${escapeHtml(({student_cards:'核对本地群名片名单',chat_history:'回读本对话',conversations:'检索会话',people:'查找人物',read_context:'读取记录与上下文',search_messages:'批量检索聊天',export_messages:'导出消息原文',statistics:'原记录统计',export_order:'导出发言顺序',write_markdown:'生成Markdown',images:'检索图片',inspect_image:'读取图片像素',analyze_members:'分批完善成员阶段画像',compress_context:'保存压缩上下文',memory_validation:'人物观察校验',save_image:'保存图片',memory:'读取记忆',update_memory:'更新记忆',update_agent:'保存会话设定',update_self:'保存我的设置',attachments:'查找附件',inspect_attachment:'阅读附件'})[step.name]||step.name)}${step.name==='student_cards'?'：'+formatNumber(step.member_count||0)+' 位成员，'+formatNumber(step.batches||0)+' 批':''}${step.selected_messages!==undefined?'：'+formatNumber(step.selected_messages)+' 条，复用 '+formatNumber(step.reused_messages||0)+' 条，'+(step.short_context||step.reading_mode==='original'?'原文读取 ':'待压缩 ')+formatNumber(step.raw_messages||0)+' 条':''}${step.compressed_messages!==undefined?'：'+formatNumber(step.compressed_messages)+' 条已保存':''}${step.missing_images?' · 跳过缺图 '+formatNumber(step.missing_images)+' 张':''}${step.notes?.length||step.validation_notes?.length?' · 跳过 '+formatNumber((step.notes||step.validation_notes).length)+' 条无效人物观察':''}${step.error?'：'+escapeHtml(step.error):''}</li>`).join('')}</ol></details>`:''}<div class="workspace-artifacts">${run.artifacts.map(file=>`<div><strong>${escapeHtml(file.filename)}</strong> <small>${formatNumber(file.bytes)} 字节</small><button class="text-button" data-workspace-artifact="${escapeHtml(file.artifact_id)}" data-action="open">打开</button><button class="text-button" data-workspace-artifact="${escapeHtml(file.artifact_id)}" data-action="save">另存为</button></div>`).join('')}</div><div class="agent-turn-actions"><button class="text-button" type="button" data-retry-workspace="${escapeHtml(run.id)}" ${workspaceUI.busy?'disabled':''}>重新生成</button>${['failed','cancelled','interrupted'].includes(run.status)?`<button class="text-button" type="button" data-delete-workspace="${escapeHtml(run.id)}">删除失败记录（保留账本）</button>`:''}</div></div></article>`).join('')||'<div class="agent-chat-empty"><h3>想聊些什么？</h3><p>本对话自动保存，可以随时回来继续。</p></div>';
  const scope=activeScope(),session=workspaceUI.session;
+ container.querySelectorAll('[data-source-ref]').forEach(button=>button.addEventListener('click',()=>{
+  saveWorkspaceDraft();
+  openMessageContext(null,{session,run:button.dataset.sourceRun,reference:button.dataset.sourceRef,chatScope:workspaceScope(),
+   scroll:container.scrollTop,buttonTop:button.getBoundingClientRect().top-container.getBoundingClientRect().top});
+ }));
  container.querySelectorAll('[data-edit-workspace],[data-retry-workspace]').forEach(button=>button.addEventListener('click',()=>{
   const id=button.dataset.editWorkspace||button.dataset.retryWorkspace,run=workspaceUI.turns.find(row=>row.id===id);if(!run||workspaceUI.busy)return;
   workspaceUI.edit=id;workspaceUI.attachments=run.attachments||[];$('#workspace-agent-question').value=run.question;saveWorkspaceDraft();renderWorkspaceControls();$('#workspace-agent-question').focus();if(button.dataset.retryWorkspace)$('#workspace-agent-form').requestSubmit();
@@ -266,6 +293,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    run.queued=payload.queued===true;run.message=run.stopping?'正在停止生成…':payload.message||'正在思考中…';run.turn.answer=run.message;
    if(run.account===activeScope().account_id&&run.session===workspaceUI.session){
     $('#workspace-agent-status').textContent=run.message;
+    const turn=workspaceUI.turns.find(t=>t.id===run.runId&&t.status==='running');if(turn)turn.answer=run.message;
     if(!run.queued&&payload.run_id&&!run.historyLoaded){run.historyLoaded=true;loadWorkspaceSession();}
     renderWorkspaceTurns();
    }

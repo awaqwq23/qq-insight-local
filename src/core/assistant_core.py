@@ -35,6 +35,7 @@ def dispatch(service: AssistantService, method: str, params: dict[str, Any]) -> 
         "workspace.chat.list": service.workspace_agent.list_sessions,
         "workspace.chat.recent": service.workspace_agent.recent_chats,
         "workspace.chat.get": service.workspace_agent.get_session,
+        "workspace.chat.source": service.workspace_agent.citation_context,
         "workspace.chat.rename": service.workspace_agent.rename_session,
         "workspace.chat.select": service.workspace_agent.select_branch,
         "chat.settings.get": service.chat_memory.settings,

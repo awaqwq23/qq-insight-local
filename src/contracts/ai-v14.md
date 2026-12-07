@@ -1,5 +1,9 @@
 # 原始任务、批量检索、自适应读取与逐字文件（0.17.0-rel）
 
+## 0.18.21-rel · 从引文回到原消息
+
+workspace.chat.get 的每轮 citations 包含本轮回答中唯一匹配的引文文本及 reference。workspace.chat.source(session_id,run_id,reference,account_id,limit,order) 只接受当前账号和当前分支中的可核验引文，并复用 message.context 返回同会话附近原消息。来源已变化、含混或越界时无法定位。它不使用模型、不更改已保存回答或账本。
+
 ## 0.18.20-rel · 摘要追问与兴趣讨论的上下文
 
 兴趣线索在 scope 内用 statistics 核对命中数。read_context 的 neighbors 只接受已绑定群和日期的 discussion 查询，每端至多 2 条且在 5 分钟内，重叠邻域去重。原话仅由本轮记录生成，正文去掉模型使用的内部来源编号占位符。明确无相关推荐时省略聊天摘录。

@@ -954,9 +954,66 @@ class WorkspaceAgent:
             self._run(conn,run_id,account_id)
             return [dict(r) for r in conn.execute('SELECT id artifact_id,filename,mime,length(data) bytes FROM workspace_artifacts WHERE run_id=? AND account_id=?',(run_id,account_id))]
 
+    def _citations(self,conn,run,context,result):
+        """Locate exact quotations backed by current, hash-checked sources of this turn."""
+        answer=result.get('answer','')
+        clocks=set(re.findall(r'(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)',answer))
+        if run['status'] not in ('completed','partial') or not clocks:return []
+        refs=context.get('refs',{})
+        read=set(context.get('read_ids',[]))
+        supplied=result.get('evidence_ids')
+        eligible={key:ref for ref in (supplied if isinstance(supplied,list) else refs) if isinstance(ref,str) and (key:=refs.get(ref)) in read}
+        if not eligible:return []
+        columns=','.join('m.'+k for k in MESSAGE_COLUMNS.split(','))
+        rows=conn.execute(f"""SELECT {columns},c.kind FROM messages m JOIN conversations c ON c.id=m.conversation_id
+            WHERE m.account_id=? AND c.account_id=? AND m.platform='qq' AND m.id IN (SELECT key FROM json_each(?))
+            AND strftime('%H:%M',m.sent_at,'unixepoch','+8 hours') IN (SELECT value FROM json_each(?))""",
+            (run['account_id'],run['account_id'],encode(eligible),encode(sorted(clocks))))
+        own=set(self.service._self_ids(conn,run['account_id']))
+        padded='\n\n'+answer+'\n\n';blocks=answer.split('\n\n')
+        candidates={}
+        for row in rows:
+            key=row['id']
+            if row['kind'] not in context.get('allowed_kinds',['group']) or (context.get('conversation_id') and context['conversation_id']!=row['conversation_id']):continue
+            m=projection({k:row[k] for k in MESSAGE_COLUMNS.split(',')})
+            if m['content_hash']!=context.get('hashes',{}).get(key) or not m['text'].strip():continue
+            time=m['local_time'][11:16];stamp=m['local_time'][:10]+' '+time
+            outgoing=m['direction']=='outgoing' or bool({m['sender_key'],m['sender_qq']}&own)
+            speaker='本人' if outgoing else '对方'
+            names={m['sender_name'] or '未知发言人'}
+            if outgoing:names.add('本人')
+            formats=[stamp+' · '+name+'\n'+m['text'] for name in names]
+            if row['kind']=='c2c':formats.append('（'+stamp+' '+speaker+'：“'+m['text']+'”）')
+            found=next((q for q in formats if '\n\n'+q+'\n\n' in padded),None)
+            if not found:
+                # A generic answer may use a different layout. Match a complete quoted
+                # message and its minute in the same paragraph, never a loose keyword.
+                quoted='“'+m['text']+'”'
+                found=next((b for b in blocks if time in b and quoted in b and
+                    (any(n in b for n in names) or row['kind']=='c2c' and speaker in b) and
+                    all(d==stamp[:10] for d in re.findall(r'\d{4}-\d{2}-\d{2}',b))),None)
+            if found:candidates.setdefault(found,[]).append(eligible[key])
+        return [{'quote':q,'reference':refs[0]} for q,refs in candidates.items() if len(refs)==1 and answer.count(q)==1]
+
+    def citation_context(self,session_id,run_id,reference,account_id,limit=50,order='asc'):
+        with self.storage.connect() as conn:
+            session=self._session(conn,session_id,account_id)
+            run=next((r for r in self.session_chain(conn,session) if r['id']==run_id),None)
+            if not run:raise CoreError('NOT_FOUND','这条回答不在当前对话分支。')
+            context=json.loads(run['context_json'])
+            if not any(c['reference']==reference for c in self._citations(conn,run,context,json.loads(run['answer_json']))):
+                raise CoreError('AI_EVIDENCE_INVALID','原消息已变化或不属于这条引文。')
+            key=context['refs'][reference]
+        result=self.service.message_context(key,account_id,limit=limit,order=order)
+        self._ref(context,reference,account_id)
+        return result
+
     def _history_item(self,row):
-        with self.storage.connect() as conn:files=[dict(f) for f in conn.execute('SELECT a.id,a.filename,a.mime,length(a.data) bytes FROM workspace_attachments a JOIN workspace_run_attachments l ON l.attachment_id=a.id WHERE l.run_id=? AND a.account_id=?',(row['id'],row['account_id']))]
-        return {**{k:row[k] for k in ('id','question','status','created_at','error')},'attachments':files,'answer':json.loads(row['answer_json']).get('answer',''),'source_messages':len(json.loads(row['context_json']).get('hashes',{})),
+        context=json.loads(row['context_json']);result=json.loads(row['answer_json'])
+        with self.storage.connect() as conn:
+            files=[dict(f) for f in conn.execute('SELECT a.id,a.filename,a.mime,length(a.data) bytes FROM workspace_attachments a JOIN workspace_run_attachments l ON l.attachment_id=a.id WHERE l.run_id=? AND a.account_id=?',(row['id'],row['account_id']))]
+            citations=self._citations(conn,row,context,result)
+        return {**{k:row[k] for k in ('id','question','status','created_at','error')},'attachments':files,'answer':result.get('answer',''),'citations':citations,'source_messages':len(context.get('hashes',{})),
                 'steps':[{'name':e['name'],'at':e['at'],'error':e['result'].get('error',''),**{k:e['result'][k] for k in ('member_count','batches','selected_messages','reused_messages','raw_messages','compressed_messages','missing_images','notes','validation_notes','reading_mode','short_context') if k in e['result']}} for e in json.loads(row['events_json'])],'artifacts':self.artifacts(row['account_id'],row['id'])}
 
     def history(self,account_id,limit=20):

@@ -295,6 +295,15 @@ body { min-width:1180px; }
 .agent-chat-header p { margin:8px 0 0; color:var(--muted); font-size:10px; }
 .agent-chat-header .text-button { font-size:11px; white-space:nowrap; }
 .agent-chat-messages { height:430px; overflow:auto; padding:22px 24px; overscroll-behavior:contain; }
+#conversations-view:has([data-answer-return]) .workspace-grid { height:calc(100dvh - 120px); min-height:0; }
+#conversations-view:has([data-answer-return]) .messages-panel { display:flex; flex-direction:column; min-height:0; }
+#conversations-view:has([data-answer-return]) .message-list { flex:1 1 0; min-height:0; height:auto; overscroll-behavior:contain; }
+#conversations-view:has([data-answer-return]) #message-filters,
+#conversations-view:has([data-answer-return]) .message-pagination { display:none; }
+.workspace-quotation { border-inline-start:2px solid var(--line, #acb9c2); padding-inline-start:12px; margin-block:12px; }
+.workspace-quotation > :last-of-type { margin-bottom:0; }
+.workspace-quotation button { margin-top:4px; }
+.workspace-quotation button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .agent-chat-turn { margin-bottom:28px; }
 .agent-user-message { margin:0 0 22px auto; padding:14px 16px; max-width:90%; border:1px solid #355950; border-radius:15px 15px 3px 15px; background:#19342f; }
 .agent-user-message>span { color:var(--accent); font-size:10px; }

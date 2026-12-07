@@ -71,6 +71,19 @@ app.on('browser-window-created',(_,win)=>{
    assert.equal(await js(`return !$('#workspace-agent-cancel').hidden&&!$('#workspace-agent-cancel').disabled;`),true);
    await js(`$('#workspace-agent-cancel').click();`);
    assert.equal((await settled('cancelled','刷新窗口后停止')).question,draft);
+   const query='只看「合成课程项目群」2026-09-23，列出所有含“复盘四步法”的原话和时间。';
+   const totalCalls=calls;
+   await js("await createWorkspaceChat();$('#workspace-agent-question').value="+JSON.stringify(query)+";$('#workspace-agent-run').click();");
+   await settled('completed',query);
+   const source=await js(`const b=$('[data-source-ref]');if(!b)return null;
+    $('#workspace-agent-question').value='继续这个群';saveWorkspaceDraft();const info=[b.dataset.sourceRef,workspaceUI.session];b.click();return info;`);
+   assert.ok(source,'a local literal match produces a clickable source');
+   for(let i=0;i<100&&!await js(`return !!$('.context-target');`);i++)await new Promise(r=>setTimeout(r,30));
+   assert.match(await js(`return $('.context-target')?.textContent||'';`),/复盘四步法/);
+   assert.equal(await js(`return $('#leave-context').textContent;`),'返回问答');
+   await js(`$('#leave-context').click();`);
+   assert.deepEqual(await js(`return [workspaceUI.session,$('#workspace-agent-question').value,document.activeElement.dataset.sourceRef];`),[source[1],'继续这个群',source[0]]);
+   assert.equal(calls,totalCalls);
    console.log('Global send passed: 503 draft recovery, click retry, native Enter, immediate pending turn/input clearing, editable next draft, visible stop, aborted HTTP and persisted core cancellation; synthetic only.');
   }catch(error){console.error(error);process.exitCode=1;}
   finally{clearTimeout(deadline);server.closeAllConnections();server.close();app.quit();if(process.exitCode)app.exit(process.exitCode);}
