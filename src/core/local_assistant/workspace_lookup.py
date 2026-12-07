@@ -13,6 +13,9 @@ DISCUSSION = re.compile(r'总结|概括|归纳|聊(?:了|过|的)?(?:些)?什么
 MEMBER_STYLE = re.compile(r'说话(?:方式|风格|特点|习惯)|表达(?:风格|习惯|方式|特点)|发言(?:风格|习惯|特点)|措辞|口气|语气|口吻|性格|什么样的人')
 OMIT = re.compile(r'附件|文件|导出|所有(?:的)?群|全部群|所有课|各个群|跨群|分别|比较|对比|画像|设置|记住|名单|不要.{0,6}私聊|排除私聊')
 
+def action_text(text):
+    return re.sub(r'(?:值得(?:我|我们)?|该|需要|应当|应该)记住的|比较(?=喜欢|感兴趣|有趣|值得)','',text)
+
 def small_number(value):
     if value.isdigit():return int(value)
     return {'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10}.get(value)
@@ -43,7 +46,7 @@ def day_range(text, now):
     if dates[-1]!=dates[0]:label+=' 至 '+dates[-1].date().isoformat()
     return {'date':label,'start':int(dates[0].timestamp()),'end':int((dates[-1]+timedelta(days=1)).timestamp())}
 
-def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now):
+def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now, scope_only=False):
     # A clarification may supply just a name/date. A new full question starts its own task.
     day=day_range(question,now)
     invalid_day=not day and re.search(r'(?<!\d)\d{4}[-年/]\d{1,2}[-月/]\d{1,2}',question)
@@ -53,7 +56,9 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now):
     original=pending['request'] if answer else question
     text=original+'\n'+question if answer else question
     exporting=bool(re.search(r'导出|整理成|保存为',text) and re.search(r'逐字|原封不动|原话|原文',text) and not re.search(r'问答|问我的|问过|筛选|只要|问题和|含[「“‘]',text))
-    if OMIT.search(re.sub(r'文件|导出','',text) if exporting else text) or re.search(r'所有私聊|全部私聊|各个联系人',text):return {}
+    policy_text=action_text(text)
+    if not scope_only and OMIT.search(re.sub(r'文件|导出','',policy_text) if exporting else policy_text):return {}
+    if re.search(r'所有私聊|全部私聊|各个联系人|所有(?:的)?群|全部群|各个群|跨群|每个群|所有课',text):return {}
     if re.search(r'换个话题|另一个问题|其他事情|另外一件事',question):last=None
 
     group_ref=GROUP_REF.search(text)
@@ -84,7 +89,7 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now):
     if not mode and refers and last:mode=last.get('mode','')
     if not mode and DISCUSSION.search(text):mode='summary'
     if not mode and re.search(r'说了什么|说过什么|几点发|最后发',question):mode='quotes'
-    if not mode and not (DISCUSSION.search(text) or MEMBER_STYLE.search(text) or group_ref or day_ref or re.fullmatch(r'(?:他|她|对方|那个人)(?:呢|怎么样)?[？?。]*',question.strip())):return {}
+    if not scope_only and not mode and not (DISCUSSION.search(text) or MEMBER_STYLE.search(text) or group_ref or day_ref or re.fullmatch(r'(?:他|她|对方|那个人)(?:呢|怎么样)?[？?。]*',question.strip())):return {}
     # Only resolve private aliases when this request explicitly grants that scope,
     # or the user specifically refers to the preceding private lookup.
     allowed=[kind] if kind and (kind in kinds or kind=='c2c' and (refers and last and last['kind']==kind or answer and pending.get('kind')=='c2c')) else kinds
@@ -131,6 +136,8 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now):
         prompt='请补充'+'和'.join(missing)+'。'
         if len(matches)>1:prompt='有多个匹配会话，请补充唯一的群号或联系人账号。'
         return {'clarification':prompt,'pending':{'request':original,'id':target['id'] if target else None,'day':day,'kind':kind or ('c2c' if person_ref and mode=='relationship' else None)}}
+    if scope_only:
+        return {'id':target['id'],'day':day,'kind':'group','mode':'discussion'} if day and target['kind']=='group' else {}
     sender=''
     if target['kind']=='group' and day and mode not in ('count','latest','last_outgoing','export'):
         intent=text
@@ -190,6 +197,9 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now):
         interest=re.search(r'(?:我(?:主要|尤其|特别)?对)(.{1,80}?)(?:比较|特别|很)?感兴趣|(?:我(?:尤其|特别|比较)?(?:喜欢|关注)|我的兴趣是)\s*([^。，；！？\n]{1,60})',intent)
         if interest:
             subjects=interest[1] or interest[2]
+            # A modifier such as “海洋摄影相关的器材和交流” names one subject, not two OR terms.
+            focus=re.match(r'(.+?)(?:相关|有关|方面)(?:的|上|内容|讨论|话题|$)',subjects)
+            subjects=focus[1] if focus else subjects
             interests=[v.strip(' 「」“”‘’《》') for v in re.split(r'、|[，,]|和|以及|或(?:者)?',subjects) if v.strip(' 「」“”‘’《》')][:8]
     return {'interests':interests,'id':target['id'],'kind':target['kind'],'title':target['title'],'day':day,'mode':mode,'literal':literal,'topic':topic,'limit':limit,'sender':sender,
             'request':original if not (switching and original==question and last and not (COURSE.search(question) or FEELING.search(question) or QUOTES.search(question))) else last.get('request',question)}

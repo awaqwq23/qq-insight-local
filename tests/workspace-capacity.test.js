@@ -47,7 +47,7 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
  const groupRows=Array.from({length:571},(_,i)=>['r'+i,'d0','12:00','p0',i===570?'合成游戏模组':'哦',{}]);
  const readGroup=({name,arguments:args})=>{
   assert.deepEqual(args.conversation_ids,['g']);
-  if(name==='statistics')return {totals:{messages:groupRows.length}};
+  if(name==='statistics')return {totals:{messages:args.queries?0:groupRows.length}};
   assert.equal(name,'read_context');
   const rows=args.queries?[]:groupRows;
   const end=Math.min(rows.length,args.offset+args.limit);
@@ -59,6 +59,17 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
  assert.match(group.finished.at(-1).result.answer,/群消息 571 条/);
  assert.match(group.finished.at(-1).result.answer,/12:00 · 合成人\s+合成游戏模组/);
  assert.equal(JSON.parse(group.requests[0].user).records[0][4].repeat,570);
+ const neighborhood=groupRows.slice(0,5).map((row,i)=>[...row.slice(0,4),i===2?'星图合成讨论':'合成邻条'+i,{}]);
+ const targeted=await run([{answer:'这段讨论了星图（r2）。',references:['r2']}],{lookup:{...lookup,interests:['星图']},readResult:({name,arguments:args})=>{
+  if(name==='statistics')return {totals:{messages:args.queries?1:571}};
+  assert.equal(args.neighbors,2);return {days:{d0:'2026-01-01'},people:{p0:{name:'合成人'}},messages:neighborhood,has_more:false};
+ }});
+ assert.ifError(targeted.error);assert.equal(targeted.calls,1);
+ assert.deepEqual(JSON.parse(targeted.requests[0].user).direct_refs,['r2']);
+ assert.match(targeted.finished.at(-1).result.answer,/群消息 571 条，直接提及“星图”的有 1 条，连同相邻发言共核对 5 条/);
+ assert.doesNotMatch(targeted.finished.at(-1).result.answer,/（r2）/);
+ const noRecommendation=await run([{answer:'没有找到相关讨论。',references:['r570']}],{lookup:{...lookup,interests:['管风琴']},readResult:readGroup});
+ assert.ifError(noRecommendation.error);assert.doesNotMatch(noRecommendation.finished.at(-1).result.answer,/合成游戏模组/);
  const first=await run([finish],{budget:16384});assert.ifError(first.error);assert.equal(first.calls,1);
  const multi=await run([tool,finish],{padding:900});assert.ifError(multi.error);assert.equal(multi.calls,2);
  for(const request of [...first.requests,...multi.requests])assert.ok(promptTokens(request)+request.max_tokens+1024<=32768,'full request fits actual context');

@@ -56,12 +56,12 @@ class WorkspaceChatsTest(unittest.TestCase):
         with self.app.storage.connect() as conn:
             conn.execute("UPDATE conversations SET title='周末作业小组' WHERE id='group-b'")
             self.add_message(conn,'group-story','group-b','周末去打球',104400)
-        first=agent.begin('a','只看「周末作业小组」1970-01-02。概括群里聊了什么，学习和闲聊都考虑进去。')
+        first=agent.begin('a','只看「周末作业小组」1970-01-02。概括群里聊了什么，提一下值得记住的事，学习和闲聊都考虑进去。')
         self.assertEqual(first['lookup']['mode'],'discussion')
         agent.tool(first['run_id'],'a','read_context',{})
         agent.finish(first['run_id'],'a',{'answer':'合成总结'})
         with self.app.storage.connect() as conn:
-            conn.execute("UPDATE workspace_runs SET context_json=json_remove(context_json,'$.lookup') WHERE id=?",(first['run_id'],))
+            conn.execute("UPDATE workspace_runs SET question=?,context_json=json_remove(context_json,'$.lookup') WHERE id=?",('只看「周末作业小组」1970-01-02，说明大家的安排。',first['run_id']))
         for q in ('还是这个群这一天，评价当天的相处氛围，给一两句原话。','还是这个群这一天，我对游戏和音乐感兴趣，推荐值得回看的讨论。'):
             turn=agent.begin('a',q,session_id=first['session_id'])
             self.assertEqual((turn['lookup']['id'],turn['lookup']['day'],turn['lookup']['mode']),('group-b',first['lookup']['day'],'discussion'))
@@ -71,6 +71,26 @@ class WorkspaceChatsTest(unittest.TestCase):
         agent.finish(unclear['run_id'],'a',{'answer':'待补充'})
         replacement=agent.begin('a','还是这个群这一天。总结全天主要话题，哪些值得回看，最好带时间。',session_id=first['session_id'])
         self.assertEqual((replacement['lookup']['id'],replacement['lookup']['mode'],replacement['lookup']['literal']),('group-b','discussion',''))
+
+    def test_interest_subject_and_neighboring_records_stay_within_group_day(self):
+        agent=self.app.workspace_agent
+        with self.app.storage.connect() as conn:
+            for i in range(571):
+                text='欢迎大家交流' if i==1 else '星图方案'+str(i) if i in range(100,550,50) else '合成邻条'+str(i)
+                self.add_message(conn,'interest-'+str(i),'group-b',text,104400+i)
+            self.add_message(conn,'other-interest','group-a','另一群的星图',104500)
+        turn=agent.begin('a','看「group-b」1970-01-02。我对星图相关的玩法和交流感兴趣，推荐值得回看的讨论，带原话。')
+        terms=turn['lookup']['interests']
+        self.assertEqual(terms,['星图'])
+        tool=lambda name,**args:agent.tool(turn['run_id'],'a',name,args)
+        self.assertEqual(tool('statistics')['totals']['messages'],571)
+        self.assertEqual(tool('statistics',queries=terms)['totals']['messages'],9)
+        page=tool('read_context',queries=terms,neighbors=2,prefer_cache=False,limit=100)
+        texts=[r[4] for r in page['messages']]
+        self.assertEqual(len(texts),45)
+        self.assertEqual(sum('星图' in t for t in texts),9)
+        self.assertIn('合成邻条99',texts)
+        self.assertNotIn('另一群的星图',texts)
 
     def test_group_member_scope_is_applied_by_the_core(self):
         agent=self.app.workspace_agent

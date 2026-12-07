@@ -8,7 +8,7 @@ from .errors import CoreError
 from .ai import MESSAGE_COLUMNS,projection,encode,digest,now,integer
 from .ai_compression import pack
 from . import ai_context
-from .workspace_lookup import day_range, resolve_lookup
+from .workspace_lookup import action_text, day_range, resolve_lookup
 from .student_roster import roster_target, student_roster
 from .private_reply_status import private_reply_status
 
@@ -372,7 +372,7 @@ class WorkspaceAgent:
                 prior_clock=datetime.fromisoformat(prior['created_at']).astimezone(local.tzinfo)
                 saved_day=day_range(prior['question'],prior_clock)
                 if saved_day:
-                    recovered=resolve_lookup(conn,account_id,prior['question'],['group'],conversation_id,None,None,prior_clock)
+                    recovered=resolve_lookup(conn,account_id,prior['question'],['group'],conversation_id,None,None,prior_clock,scope_only=True)
                     if recovered.get('mode')=='discussion' and recovered.get('id'):
                         read_ids=past['read_ids']
                         count=conn.execute("""SELECT count(*) FROM messages WHERE account_id=? AND platform='qq' AND conversation_id=?
@@ -549,11 +549,12 @@ class WorkspaceAgent:
             elif name=='attachments':
                 files=self._allowed_attachments(conn,run);result={'items':files[:100],'truncated':len(files)>100}
             elif name in ('memory','update_memory','update_agent','update_self'):
+                write_request=action_text(run['question'])
                 cid=args.get('conversation_id',context.get('conversation_id',''))
                 if name!='update_self':self._filter(account_id,{'conversation_ids':[cid]},context['allowed_kinds'],context.get('conversation_id',''))
-                if name!='memory' and (not re.search(r'更正|纠正|忘记|删除|清除|修改|记住|记下|解锁|暂停|设置|更新|完善',run['question']) or not re.search(r'记忆|设定|设置|Agent|agent|身份|角色|偏好|称呼|记住|记下',run['question'])):raise CoreError('WRITE_NOT_REQUESTED','本次问题没有明确要求修改记忆或设定。')
-                if name=='update_memory' and not re.search(r'记忆|画像|记住|记下',run['question']):raise CoreError('WRITE_NOT_REQUESTED','当前问题没有要求修改会话记忆。')
-                if name=='update_self' and not re.search(r'我的|我叫|我是|我喜欢|称呼我|记住我|全局.{0,10}(?:身份|设置|偏好)',run['question']):raise CoreError('WRITE_NOT_REQUESTED','当前问题没有要求修改全局自己的资料。')
+                if name!='memory' and (not re.search(r'更正|纠正|忘记|删除|清除|修改|记住|记下|解锁|暂停|设置|更新|完善',write_request) or not re.search(r'记忆|设定|设置|Agent|agent|身份|角色|偏好|称呼|记住|记下',write_request)):raise CoreError('WRITE_NOT_REQUESTED','本次问题没有明确要求修改记忆或设定。')
+                if name=='update_memory' and not re.search(r'记忆|画像|记住|记下',write_request):raise CoreError('WRITE_NOT_REQUESTED','当前问题没有要求修改会话记忆。')
+                if name=='update_self' and not re.search(r'我的|我叫|我是|我喜欢|称呼我|记住我|全局.{0,10}(?:身份|设置|偏好)',write_request):raise CoreError('WRITE_NOT_REQUESTED','当前问题没有要求修改全局自己的资料。')
                 # Finish the read transaction before the existing setters commit their own controlled transaction.
                 conn.commit()
                 if name=='memory':result={**self.service.chat_memory.view(cid,account_id,args.get('kind','conversation'),args.get('offset',0),args.get('limit',30),args.get('query','')),'coverage':self.service.chat_memory.coverage(cid,account_id)}
@@ -603,6 +604,17 @@ class WorkspaceAgent:
                 if name=='search_messages' and args.get('unread_only'):raise CoreError('INVALID_PARAMS','未读筛选请使用指定会话的read_context。批量检索按时间和next_offset分页。')
                 reading=name in ('read_context','search_messages')
                 where,params=self._filter(account_id,args,context.get('allowed_kinds',['group']),context.get('conversation_id',''),name=='search_messages')
+                neighbors=args.get('neighbors',0)
+                if neighbors:
+                    if not integer(neighbors,1,2) or name!='read_context' or target.get('mode')!='discussion' or not target.get('day') or not args.get('queries'):
+                        raise CoreError('INVALID_PARAMS','相邻上下文只适用于已绑定群和日期的兴趣线索。')
+                    base,base_params=self._filter(account_id,{**args,'queries':[]},context['allowed_kinds'],context.get('conversation_id',''))
+                    where=f"""id IN (WITH numbered AS (
+                        SELECT id,sent_at,row_number() OVER (ORDER BY sent_at,id) pos FROM messages WHERE {base}
+                    ), hits AS (SELECT n.pos,n.sent_at FROM numbered n WHERE n.id IN (SELECT id FROM messages WHERE {where}))
+                    SELECT n.id FROM hits h JOIN numbered n ON n.pos BETWEEN h.pos-? AND h.pos+?
+                        AND n.sent_at BETWEEN h.sent_at-300 AND h.sent_at+300)"""
+                    params=[*base_params,*params,neighbors,neighbors]
                 if name=='statistics':
                     totals=dict(conn.execute(f'SELECT count(*) messages,min(sent_at) start,max(sent_at) end,count(DISTINCT coalesce(nullif(sender_qq,\'\'),sender_key)) people FROM messages WHERE {where}',params).fetchone())
                     rows=conn.execute(f'SELECT sender_qq,sender_key,sender_name,count(*) messages FROM messages WHERE {where} GROUP BY sender_qq,sender_key,sender_name ORDER BY messages DESC LIMIT 200',params).fetchall()
