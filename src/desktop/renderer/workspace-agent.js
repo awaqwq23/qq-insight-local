@@ -45,10 +45,10 @@ function renderWorkspaceControls(){
  if(scopeBox.hidden)scopeBox.open=false;
  if(target){
   const kind=target.kind==='group'?'群聊':'私聊';
-  $('#workspace-query-label').textContent=kind+' · '+target.title+(target.sender?' · '+target.sender:'')+' · '+(target.date||'已导入范围')+(latest.source_messages?' · 已核对 '+latest.source_messages+' 条':latest.steps?.some(s=>s.name==='statistics')?' · 本地统计':'')+'　修改范围';
+  $('#workspace-query-label').textContent=kind+' · '+target.title+(target.sender?' · '+(target.sender_label||target.sender):'')+' · '+(target.date||'已导入范围')+(latest.source_messages?' · 已核对 '+latest.source_messages+' 条':latest.steps?.some(s=>s.name==='statistics')?' · 本地统计':'')+'　修改范围';
   if(scopeBox.dataset.turn!==latest.id||!scopeBox.open){
    scopeBox.dataset.turn=latest.id;$('#workspace-query-name').value=target.title;$('#workspace-query-name').readOnly=!!workspaceUI.conversation;
-   $('#workspace-query-day').value=target.date;$('#workspace-query-member').value=target.sender||'';$('#workspace-query-member-field').hidden=!target.sender;
+   $('#workspace-query-day').value=target.date;$('#workspace-query-member').value=target.sender_label||target.sender||'';$('#workspace-query-member-field').hidden=!target.sender;
   }
  }
 
@@ -235,7 +235,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   const name=$('#workspace-query-name').value.trim(),date=$('#workspace-query-day').value.trim(),member=$('#workspace-query-member').value.trim();
   if(!name||!date||target.sender&&!member){toast('请填写会话、日期及所选成员。','error');return;}
   const input=$('#workspace-agent-question'),body=input.value.replace(/^查询范围：[^\n]*。\n/,'').trim()||'沿用上一个问题。';
-  input.value='查询范围：'+(target.kind==='group'?'群聊':'私聊')+'「'+name+'」；日期：'+date+(target.sender?'；成员：'+member:'')+'。\n'+body;
+  const memberKey=name===target.title&&member===target.sender_label?target.sender:member;
+  input.value='查询范围：'+(target.kind==='group'?'群聊':'私聊')+'「'+name+'」；日期：'+date+(target.sender?'；成员：'+memberKey:'')+'。\n'+body;
   $('#workspace-query-scope').open=false;saveWorkspaceDraft();input.focus();
  });
  $('#workspace-agent-question').addEventListener('input',saveWorkspaceDraft);

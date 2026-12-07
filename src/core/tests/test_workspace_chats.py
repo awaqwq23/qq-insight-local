@@ -159,7 +159,18 @@ class WorkspaceChatsTest(unittest.TestCase):
         wire=a.tool(next_turn['run_id'],'a','read_context')
         self.assertEqual([r[4] for r in wire['messages']],['B自己的合成原话'])
         a.finish(next_turn['run_id'],'a',{'answer':'B的表达习惯。'})
-        self.assertEqual(a.get_session(first['session_id'],'a')['items'][-1]['query_scope']['sender'],'200002')
+        scope=a.get_session(first['session_id'],'a')['items'][-1]['query_scope']
+        self.assertEqual((scope['sender'],scope['sender_label'],scope['date']),('200002','LocalUser2','1970-01-02'))
+        with self.app.storage.connect() as conn:
+            conn.execute("UPDATE conversations SET peer_qq='880001' WHERE id='group-b'")
+            conn.executemany('INSERT INTO qq_group_members VALUES(?,?,?,?,?,?,?)',[
+                ('a','880001','userB','userB','200002','成员昵称','本群名片'),
+                ('a','880002','userB','userB','200002','其他昵称','别群名片')])
+        scope=a.get_session(first['session_id'],'a')['items'][-1]['query_scope']
+        self.assertEqual((scope['sender'],scope['sender_label']),('200002','本群名片'))
+        card=a.begin('a','查询范围：群聊「group-b」；日期：1970-01-02；成员：本群名片。\n概括他的表达习惯。',session_id=first['session_id'])
+        self.assertEqual(card['lookup']['sender'],'200002')
+        self.assertEqual([r[4] for r in a.tool(card['run_id'],'a','read_context')['messages']],['B自己的合成原话'])
 
     def test_semantic_tasks_and_interest_aliases_keep_literal_search_exact(self):
         a=self.app.workspace_agent

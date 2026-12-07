@@ -8,7 +8,7 @@ from .errors import CoreError
 from .ai import MESSAGE_COLUMNS,projection,encode,digest,now,integer
 from .ai_compression import pack
 from . import ai_context
-from .workspace_lookup import action_text, changed_scope, day_range, resolve_lookup, small_number
+from .workspace_lookup import action_text, changed_scope, day_range, member_label, resolve_lookup, small_number
 from .student_roster import roster_target, student_roster
 from .private_reply_status import private_reply_status
 
@@ -1082,8 +1082,9 @@ class WorkspaceAgent:
         with self.storage.connect() as conn:
             files=[dict(f) for f in conn.execute('SELECT a.id,a.filename,a.mime,length(a.data) bytes FROM workspace_attachments a JOIN workspace_run_attachments l ON l.attachment_id=a.id WHERE l.run_id=? AND a.account_id=?',(row['id'],row['account_id']))]
             citations=self._citations(conn,row,context,result)
-        target=context.get('lookup',{});day=target.get('day') or {}
-        scope={'kind':target['kind'],'title':target['title'],'date':day.get('date',''),'sender':target.get('sender','')} if target.get('id') else None
+            target=context.get('lookup',{});day=target.get('day') or {}
+            label=member_label(conn,row['account_id'],target)
+        scope={'sender_label':label,'kind':target['kind'],'title':target['title'],'date':day.get('date',''),'sender':target.get('sender','')} if target.get('id') else None
         return {'query_scope':scope,**{k:row[k] for k in ('id','question','status','created_at','error')},'attachments':files,'answer':result.get('answer',''),'citations':citations,'source_messages':len(context.get('hashes',{})),
                 'steps':[{'name':e['name'],'at':e['at'],'error':e['result'].get('error',''),**{k:e['result'][k] for k in ('member_count','batches','selected_messages','reused_messages','raw_messages','compressed_messages','missing_images','notes','validation_notes','reading_mode','short_context') if k in e['result']}} for e in json.loads(row['events_json'])],'artifacts':self.artifacts(row['account_id'],row['id'])}
 

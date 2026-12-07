@@ -1,5 +1,9 @@
 # 原始任务、批量检索、自适应读取与逐字文件（0.17.0-rel）
 
+## 0.18.24-rel · 范围标签显示成员名片
+
+query_scope.sender 是成员检索标识，sender_label 是供界面使用的显示名。
+
 ## 0.18.23-rel · 继续追问推荐，修改查询范围
 
 workspace.finish 中 recommendations 的各项包含 reason、brief 和属于本轮 evidence_ids 的 reference，以及最多五条本轮已读的段内 references。workspace.begin 在已验证的逐段追问中返回 pick_followup。workspace.chat.get 历史项可返回 query_scope（kind、title、date、sender）。修改范围后由核心重新解析并执行账号、固定会话与日期约束。

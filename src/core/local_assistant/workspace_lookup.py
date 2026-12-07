@@ -60,17 +60,35 @@ def interest_terms(intent):
     focus=re.match(r'(.+?)(?:相关|有关|方面)(?:的|上|内容|讨论|话题|$)',subject)
     return [v.strip(' 「」“”‘’《》') for v in re.split(r'、|[，,]|和|以及|或(?:者)?',focus[1] if focus else subject) if v.strip(' 「」“”‘’《》')][:8]
 
+def member_label(conn,account,target):
+    sender=target.get('sender')
+    if not sender or target.get('kind')!='group':return ''
+    cached=conn.execute("""SELECT coalesce(nullif(trim(m.card),''),nullif(trim(m.nickname),'')) label
+        FROM conversations c JOIN qq_group_members m ON m.account_id=c.account_id AND m.group_qq=c.peer_qq
+        WHERE c.id=? AND c.account_id=? AND c.peer_qq<>'' AND ? IN (m.qq,m.uid) AND label IS NOT NULL LIMIT 1""",
+        (target['id'],account,sender)).fetchone()
+    if cached:return cached[0]
+    day=target.get('day')
+    within=' AND sent_at>=? AND sent_at<?' if day else ''
+    params=(account,target['id'],sender,*((day['start'],day['end']) if day else ()))
+    msg=conn.execute("SELECT sender_name FROM messages WHERE account_id=? AND conversation_id=? AND platform='qq' AND ? IN (sender_qq,sender_key) AND trim(sender_name)<>''"+within+" ORDER BY sent_at DESC,id DESC LIMIT 1",params).fetchone()
+    return msg[0] if msg else sender
+
 def changed_scope(conn,account,question,fixed,last,now):
     change=re.fullmatch(r'查询范围：(群聊|私聊)「([^」\n]+)」；日期：([^\n；]+?)(?:；成员：([^\n；]+))?。\n(.*)',question,re.S)
     if not change:return None
     kind='group' if change[1]=='群聊' else 'c2c'
     day=day_range(change[3],now);name=change[2]
-    rows=conn.execute("SELECT id,title,kind FROM conversations WHERE platform='qq' AND account_id=? AND kind=? AND ? IN (title,display_name,peer_qq,peer_uid) AND (?='' OR id=?)",(account,kind,name,fixed,fixed)).fetchall()
+    rows=conn.execute("SELECT id,title,kind,peer_qq FROM conversations WHERE platform='qq' AND account_id=? AND kind=? AND ? IN (title,display_name,peer_qq,peer_uid) AND (?='' OR id=?)",(account,kind,name,fixed,fixed)).fetchall()
     if len(rows)!=1 or not day:
         return {'clarification':'请核对查询范围，填写唯一会话名称或账号，以及有效日期。','pending':{'request':question,'kind':kind,'day':day}}
     row=rows[0];extra=change[5].strip();member=change[4]
     if member:
-        people=conn.execute("SELECT DISTINCT coalesce(nullif(sender_qq,''),sender_key) FROM messages WHERE account_id=? AND conversation_id=? AND ? IN (sender_name,sender_key,sender_qq)",(account,row['id'],member)).fetchall()
+        people=conn.execute("""SELECT coalesce(nullif(sender_qq,''),sender_key) FROM messages
+            WHERE account_id=? AND conversation_id=? AND ? IN (sender_name,sender_key,sender_qq)
+            UNION SELECT coalesce(nullif(qq,''),uid) FROM qq_group_members
+            WHERE account_id=? AND group_qq=? AND group_qq<>'' AND ? IN (card,nickname,qq,uid)""",
+            (account,row['id'],member,account,row['peer_qq'],member)).fetchall()
         if kind!='group' or len(people)!=1:return {'clarification':'请填写所选群成员的唯一账号或昵称。','pending':{'request':question,'kind':kind,'day':day,'id':row['id']}}
         member=people[0][0]
     if extra=='沿用上一个问题。' and last and last['kind']==kind:
