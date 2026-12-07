@@ -2,7 +2,7 @@
 
 ## 0.18.22-rel · 每段推荐都能回看原消息
 
-多段推荐返回 recommendations 数组，各项以 reason 和 references 表示推荐理由和本段候选编号。桌面从各项选择可核验的不同原话，按显示顺序传给 workspace.finish 的 evidence_ids。无匹配时沿用 has_match=false。
+多段推荐返回 recommendations 数组，各项以 reason 和 references 表示推荐理由和本段候选编号。桌面从各项选择可核验的不同原话，按用户明确指定的数量上限保留各段，再按显示顺序传给 workspace.finish 的 evidence_ids。无匹配时沿用 has_match=false。
 
 ## 0.18.21-rel · 从引文回到原消息
 

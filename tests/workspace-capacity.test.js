@@ -17,7 +17,7 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
   if(method==='workspace.tool')return {items:[{id:'synthetic',description:'合成材料'.repeat(padding)}],has_more:false};
   if(method==='workspace.finish'){finished.push(p);if(!p.error&&finishError)throw finishError;return {status:p.error?'failed':'completed'};}
   throw new Error('Unexpected synthetic RPC: '+method);
- },generateImpl:async input=>{requests.push(input.request);if(upstreamError)throw upstreamError;const result=responses[Math.min(calls++,responses.length-1)];return {result:typeof result==='string'?result:JSON.stringify(result),usage:{input_tokens:promptTokens(input.request),output_tokens:10}};}});
+ },generateImpl:async input=>{requests.push(input.request);if(upstreamError)throw upstreamError;const response=responses[Math.min(calls++,responses.length-1)];const result=typeof response==='function'?response(JSON.parse(input.request.user)):response;return {result:typeof result==='string'?result:JSON.stringify(result),usage:{input_tokens:promptTokens(input.request),output_tokens:10}};}});
  try{return {result:await agent.run({account_id:'synthetic',question:'今天我有哪些私聊没回复，有什么重要的事？'}),calls,rejected,requests,finished};}
  catch(error){return {error,calls,rejected,requests,finished};}
 }
@@ -72,13 +72,22 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
  const readPicks=({name})=>name==='statistics'?{totals:{messages:5}}:{days:{d0:'2026-01-01'},people:{p0:{name:'合成人'}},messages:neighborhood,has_more:false};
  const picks={recommendations:[
   {reason:'第一段讨论地图。',references:['r99','r0','r1','r2']},
-  {reason:'第二段讨论观测。',references:['r0','r3','r4']}
+  {reason:'第二段讨论观测。',references:['r0','r3','r4']},
+  {reason:'额外推荐。',references:['r1']}, {reason:'又一段推荐。',references:['r4']}
  ]};
  const split=await run([picks],{lookup:picksLookup,readResult:readPicks});
  assert.ifError(split.error);assert.equal(split.calls,1);
  const picked=split.finished.at(-1).result;
  assert.match(picked.answer,/第一段讨论地图。\n\n2026-01-01 12:00 · 合成人\n合成邻条0[\s\S]*第二段讨论观测。\n\n2026-01-01 12:00 · 合成人\n合成邻条3/);
  assert.deepEqual(picked.evidence_ids,['r0','r3']);
+ assert.doesNotMatch(picked.answer,/额外推荐|又一段推荐|缺少可独立核对/);
+ const longRows=Array.from({length:60},(_,i)=>['r'+i,'d0','12:00','p0','合成讨论'+i+'x'.repeat(750),{}]);
+ const combinePicks=await run([({stage,records})=>{
+  if(!stage.startsWith('合并'))return {answer:'时段材料。',references:records.slice(0,2).map(r=>r[0])};
+  return {recommendations:records.flatMap(note=>note[1]).map(([ref])=>({reason:'合成看点。',references:[ref]}))};
+ }],{lookup:{...picksLookup,request:'按我的兴趣挑一两段值得回看的讨论。'},readResult:({name})=>name==='statistics'?{totals:{messages:longRows.length}}:{days:{d0:'2026-01-01'},people:{p0:{name:'合成人'}},messages:longRows,has_more:false}});
+ assert.ifError(combinePicks.error);assert.ok(combinePicks.calls>=3);assert.equal(combinePicks.finished.at(-1).result.evidence_ids.length,2);
+ assert.doesNotMatch(combinePicks.finished.at(-1).result.answer,/3\. 合成看点|缺少可独立核对/);
  const repairedPicks=await run([{answer:'两段都值得一看。',references:['r0','r1','r3']},picks],{lookup:picksLookup,readResult:readPicks});
  assert.ifError(repairedPicks.error);assert.equal(repairedPicks.calls,2);assert.deepEqual(repairedPicks.finished.at(-1).result.evidence_ids,['r0','r3']);
  const noRecommendation=await run([{answer:'没有找到相关讨论。',references:['r570']}],{lookup:{...lookup,interests:['管风琴']},readResult:readGroup});
