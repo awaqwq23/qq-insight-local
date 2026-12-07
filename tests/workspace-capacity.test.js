@@ -23,6 +23,13 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
 }
 (async()=>{
  const finish={action:'finish',answer:'合成回复'},tool={action:'tool',name:'conversations',arguments:{kind:'c2c'}};
+ const {dayRows,renderRelationship}=require('../src/desktop/main/workspace-relationship');
+ const rows=dayRows({days:{d0:'2026-01-01'},messages:[['r0','d0','09:00','p0','合成邀请',{self:true}],['r1','d0','09:01','p1','合成回复',{}]]});
+ const analysis={facts:'双方交流',interpretation:'可能关心',uncertainty:'无法确定',references:['r1','r0']};
+ const bound=renderRelationship(JSON.stringify(analysis),rows);
+ assert.match(bound.answer,/09:01 对方：“合成回复”/);assert.match(bound.answer,/09:00 本人：“合成邀请”/);
+ assert.throws(()=>renderRelationship(JSON.stringify({...analysis,references:['r9']}),rows));
+ assert.throws(()=>renderRelationship(JSON.stringify({...analysis,facts:'“臆造的引语”'}),rows));
  const first=await run([finish],{budget:16384});assert.ifError(first.error);assert.equal(first.calls,1);
  const multi=await run([tool,finish],{padding:900});assert.ifError(multi.error);assert.equal(multi.calls,2);
  for(const request of [...first.requests,...multi.requests])assert.ok(promptTokens(request)+request.max_tokens+1024<=32768,'full request fits actual context');

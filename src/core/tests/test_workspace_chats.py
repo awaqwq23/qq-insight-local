@@ -7,6 +7,19 @@ class WorkspaceChatsTest(unittest.TestCase):
     setUp=fixtures.AITest.setUp
     add_message=fixtures.AITest.add_message
 
+    def test_relationship_day_uses_only_the_preceding_branch_scope(self):
+        agent=self.app.workspace_agent
+        first=agent.begin('a','查看2026-11-12我和「private」的私聊，分析可能的感受。')
+        agent.finish(first['run_id'],'a',{'answer':'合成回复'})
+        follow=agent.begin('a','他那天对我是什么感情',session_id=first['session_id'])
+        self.assertEqual(follow['focused_read'],first['focused_read'])
+        self.assertTrue(follow['focused_read']['relationship_day'])
+        agent.finish(follow['run_id'],'a',{'answer':'合成回复'})
+        edited=agent.begin('a','他那天对我是什么感情',session_id=first['session_id'],edit_run_id=first['run_id'])
+        self.assertTrue(edited['needs_relationship_day'])
+        self.assertIsNone(edited['focused_read'])
+        self.assertEqual(edited['allowed_kinds'],['group'])
+
     def test_recent_chats_combines_scopes_archives_and_latest_turn(self):
         agent=self.app.workspace_agent
         for cid in ('','group-a','private'):

@@ -179,7 +179,16 @@ async function generate({ profile, apiKey, request, signal, timeoutMs = request?
     if(responses)usage.cached_tokens=payload.usage?.input_tokens_details?.cached_tokens||0;
     if(Number.isInteger(usage.output_tokens)&&usage.output_tokens>16384)throw failure('MODEL_OUTPUT_LIMIT','模型接口返回的输出用量超过本程序16384 Token上限，结果未保存；请核对接口是否遵守输出限制。',{usage});
     const stop = responses?(payload.status==='completed'?'stop':payload.incomplete_details?.reason==='max_output_tokens'?'length':payload.status):anthropic ? payload.stop_reason : payload.choices?.[0]?.finish_reason;
-    if (!['stop', 'end_turn', 'stop_sequence'].includes(stop)) throw failure('MODEL_INCOMPLETE', stop==='length'||stop==='max_tokens'?`模型未能在本次 ${request.max_tokens} Token 输出额度内完成，结果被截断。请要求更简短的结果或缩小本次分析范围；已完成步骤保留。`:'模型拒绝或未正常完成，结果未保存；请调整分析范围后重试。', { usage });
+    const refusal = responses ? payload.output?.some(item=>item.content?.some(part=>part.type==='refusal')) : !!payload.choices?.[0]?.message?.refusal;
+    const filtered = ['refusal','content_filter','safety'].includes(stop) || payload.incomplete_details?.reason==='content_filter' || ['content_filter','content_policy_violation'].includes(payload.error?.code);
+    if(refusal||filtered)throw failure('MODEL_REFUSED','模型服务明确拒绝了这次请求，分析未完成。',{usage});
+    if (!['stop', 'end_turn', 'stop_sequence'].includes(stop)) {
+      const limit=request.max_tokens,used=usage.output_tokens;
+      const message=stop==='length'||stop==='max_tokens' ? `模型在本次 ${limit} Token 输出额度内未完成，回复被截断。`
+        : stop==null ? `模型接口缺少正常结束标记。${Number.isInteger(used)?`本次输出 ${used} / ${limit} Token。`:''}未保存不完整回复。`
+        : '模型接口返回了非成功终态，分析未完成。';
+      throw failure('MODEL_INCOMPLETE',message,{usage});
+    }
     let result = responses?responseText(payload):anthropic ? payload.content?.filter(item => item.type === 'text').map(item => item.text).join('\n') : payload.choices?.[0]?.message?.content;
     const minimax=protocol==='chat'&&['api.minimaxi.com','api.minimax.io','api.minimax.cn'].includes(base.hostname);
     if(minimax&&typeof result==='string')result=result.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i,'');

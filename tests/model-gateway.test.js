@@ -31,6 +31,9 @@ async function main(){
  }});
  await assert.rejects(generate({profile,apiKey:'key',request,fetchImpl:async()=>new Response('secret reflected',{status:401})}),error=>error.message.includes('401')&&!error.message.includes('reflected'));
  await assert.rejects(generate({profile,apiKey:'key',request,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:'length',message:{content:'partial'}}],usage:{prompt_tokens:20,completion_tokens:512}}))}),error=>error.code==='MODEL_INCOMPLETE'&&error.usage.output_tokens===512);
+ for(const [choice,code] of [[{finish_reason:null,message:{content:'partial'}},'MODEL_INCOMPLETE'],[{finish_reason:'stop',message:{refusal:'sensitive'}},'MODEL_REFUSED'],[{finish_reason:'content_filter'},'MODEL_REFUSED']]){
+  await assert.rejects(generate({profile,apiKey:'synthetic',request,fetchImpl:async()=>new Response(JSON.stringify({choices:[choice],usage:{completion_tokens:512}}))}),e=>e.code===code&&e.usage.output_tokens===512&&!e.message.includes('sensitive')&&(code!=='MODEL_INCOMPLETE'||e.message.includes('512 / 512')));
+ }
  const controller=new AbortController();controller.abort();
  let called=false;
  await assert.rejects(generate({profile,apiKey:'key',request,signal:controller.signal,fetchImpl:async()=>{called=true;}}),error=>error.knownNotSent);

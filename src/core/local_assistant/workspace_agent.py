@@ -177,7 +177,8 @@ def focused_chat_read(conn,account_id,question,kinds,fixed,requested,local):
     elif not requested and re.search(r'上周|上月|去年|昨天|前天|周[一二三四五六日]|[0-9年月日]|第.{0,3}条',question.replace(name,'')):return None
     count=conn.execute("""SELECT count(*) FROM messages WHERE account_id=? AND platform='qq'
         AND conversation_id=? AND sent_at>=? AND sent_at<?""",(account_id,row['id'],start,end)).fetchone()[0]
-    return {'conversation_id':row['id'],'title':row['title'],'start':start,'end':end,'count':count}
+    return {'conversation_id':row['id'],'title':row['title'],'start':start,'end':end,'count':count,
+            'relationship_day':bool(relationship and requested and row['kind']=='c2c')}
 
 
 def names_xlsx(names):
@@ -354,6 +355,11 @@ class WorkspaceAgent:
             if private and re.search(r'不(?:看|含|包括).{0,5}群聊|排除群聊|只(?:看|要|分析|统计)?私聊',question):kinds=['c2c']
             if task_rows and followup_question(question) and not re.search(r'群|私聊|私信|一对一|单聊',question):
                 kinds=json.loads(task_rows[-1]['context_json']).get('allowed_kinds',['group'])
+            # A bare pronoun and day refer only to the preceding turn on this branch.
+            refers_to_day=bool(re.fullmatch(r'(?:他|她|对方)(?:那天|当天)对我(?:是)?什么(?:感情|感觉)[？?。！! ]*',question.strip()))
+            anchor=json.loads(task_rows[-1]['context_json']).get('relationship_scope') if refers_to_day and task_rows else None
+            if anchor and (not conversation_id or anchor['conversation_id']==conversation_id):kinds=['c2c']
+            else:anchor=None
             if conversation_id:kinds=[self.service._conversation(conversation_id,account_id)['kind']]
             allowed=[r for r in previous if set(json.loads(r['context_json']).get('allowed_kinds',['group','c2c'])).issubset(kinds)]
             task=task_context(question,[r for r in task_rows if set(json.loads(r['context_json']).get('allowed_kinds',['group','c2c'])).issubset(kinds)])
@@ -380,7 +386,13 @@ class WorkspaceAgent:
                 counts=conn.execute("SELECT count(*) messages,count(DISTINCT conversation_id) conversations FROM messages WHERE account_id=? AND platform='qq' AND sent_at>=? AND sent_at<? AND conversation_id IN (SELECT id FROM conversations WHERE account_id=? AND kind='c2c')",(account_id,start,end,account_id)).fetchone()
                 source_scope={'kind':'c2c','start':start,'end':end,'messages':counts['messages'],'conversations':counts['conversations'],'notice':'只需批量检索指定日期活跃的私聊记录，无需逐个打开全部历史联系人。'}
             run_id=uuid.uuid4().hex;stamp=now();context={'refs':{},'hashes':{},'inspected':{},'allowed_kinds':kinds,'conversation_id':conversation_id,'profile_task':profile_task,'image_target':image_target,'task':task,'source_scope':source_scope}
-            focused=focused_chat_read(conn,account_id,question,kinds,conversation_id,requested,local) if card_target is None and not files and not task['markdown'] else None
+            if anchor:requested=anchor['day']
+            fixed=anchor['conversation_id'] if anchor else conversation_id
+            needs_day=refers_to_day and not anchor
+            focused=focused_chat_read(conn,account_id,question,kinds,fixed,requested,local) if card_target is None and not files and not task['markdown'] and not needs_day else None
+            if refers_to_day and not focused:needs_day=True
+            if focused and focused['relationship_day']:
+                context['relationship_scope']={'conversation_id':focused['conversation_id'],'day':requested}
             if focused and focused['count']==0:context['profile_empty_scope']=True
             if card_target is not None:context['student_card_target']=card_target
             conn.execute('INSERT INTO workspace_runs VALUES(?,?,?,?,?,?,?,?,?,?)',(run_id,account_id,question.strip(),'running','[]',encode(context),'{}',stamp,stamp,''))
@@ -391,7 +403,7 @@ class WorkspaceAgent:
             return {'run_id':run_id,'session_id':session_id,'student_card_query':True}
         with self.storage.connect() as conn:
             memory=self.service.chat_memory.prompt_context(conn,account_id,focused['conversation_id'] if focused else conversation_id,kinds,question)
-        return {'task':task,'focused_read':focused,'source_scope':source_scope,'image_target':image_target,'attachments':files,'memory_context':memory,'conversation_id':conversation_id,'run_id':run_id,'session_id':session_id,'now':local.isoformat(timespec='minutes'),'allowed_kinds':kinds,'time_boundaries':{'requested':requested,'now':int(local.timestamp()),'today_start':int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()),'last_7_days_start':int(local.timestamp())-7*86400},'tools':TOOLS,'previous_turns':history,
+        return {'task':task,'focused_read':focused,'needs_relationship_day':needs_day,'source_scope':source_scope,'image_target':image_target,'attachments':files,'memory_context':memory,'conversation_id':conversation_id,'run_id':run_id,'session_id':session_id,'now':local.isoformat(timespec='minutes'),'allowed_kinds':kinds,'time_boundaries':{'requested':requested,'now':int(local.timestamp()),'today_start':int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()),'last_7_days_start':int(local.timestamp())-7*86400},'tools':TOOLS,'previous_turns':history,
                 'context_notice':{'saved_turns':len(previous),'provided_turns':len(history),'scope_filtered':len(previous)-len(allowed),'older_turns':len(allowed)-len(history),'history_tool':'chat_history；只含当前对话当前分支，旧r编号不适用于本轮'}}
 
     def student_cards(self,run_id,account_id):

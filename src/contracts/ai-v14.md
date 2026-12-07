@@ -37,3 +37,9 @@ task包含用户原始request、最近六条refinements、continuation、verbati
 time_boundaries.requested对当前原始任务及补充中的单个YYYY-MM-DD或今天提供Asia/Shanghai原生start/end/date；日期范围仍由用户要求及受控工具处理，不猜单日。指定日期全部私聊MD任务预载对应日范围。image_target在begin返回，图片任务可运行64步，其他仍32步；images默认20条并返回真实next_offset。
 
 finish的文件目标即使零来源也须创建明确空结果文件；取消/失败可以终止。图片目标不足返回AGENT_TASK_INCOMPLETE，包含已保存数和已识图编号，不能误记成功。缺少最终来源的错误返回本轮可用编号，引导真实引用，不自动补证据。旧分块context_reuse=false直接回原文，不暗中复用压缩。
+
+## 指定日期的私聊问答（0.18.16-rel）
+
+QQ Insight 0.18.16-rel 支持在指定日期与私聊后追问“他那天对我是什么感情”，引用将基于来源编号、原文、分钟和收发方生成，且仅复用当前分支上一轮明确的私聊日期。
+
+`workspace.begin` 的 `focused_read.relationship_day` 表示已解析到单一私聊及日期。`needs_relationship_day` 表示指代缺少可用范围，桌面端显示澄清。读取使用 `prefer_cache=false`。成功完成前，`workspace.finish` 核对本轮来源编号与消息哈希。缺少终止标记、明确拒绝、引文无效或仅覆盖部分当日材料时保留失败状态。
