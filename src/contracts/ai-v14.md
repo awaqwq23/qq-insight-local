@@ -1,5 +1,9 @@
 # 原始任务、批量检索、自适应读取与逐字文件（0.17.0-rel）
 
+## 0.18.23-rel · 继续追问推荐，修改查询范围
+
+workspace.finish 中 recommendations 的各项包含 reason、brief 和属于本轮 evidence_ids 的 reference，以及最多五条本轮已读的段内 references。workspace.begin 在已验证的逐段追问中返回 pick_followup。workspace.chat.get 历史项可返回 query_scope（kind、title、date、sender）。修改范围后由核心重新解析并执行账号、固定会话与日期约束。
+
 ## 0.18.22-rel · 每段推荐都能回看原消息
 
 多段推荐返回 recommendations 数组，各项以 reason 和 references 表示推荐理由和本段候选编号。桌面从各项选择可核验的不同原话，按用户明确指定的数量上限保留各段，再按显示顺序传给 workspace.finish 的 evidence_ids。无匹配时沿用 has_match=false。

@@ -6,10 +6,12 @@ GROUP_REF = re.compile(r'那个群|这个群|该群|同群|同(?:一(?:个)?|个
 PERSON_REF = re.compile(r'(?<!其)[他她](?!们|人)|对方|这个人|那个人|同一(?:个)?人')
 DAY_REF = re.compile(r'那天|当天|那一天|这一天|这天|同一天|同日')
 SWITCH = re.compile(r'^(?:那[么就]?|请)?(?:换(?:成|到|为|看|查)?|改(?:看|查|成|为)|再(?:看|查)|只(?:看|查)|同样查)')
-COURSE = re.compile(r'作业|课程任务|实验|报告|提交物|截止|更正|延期|提交要求|交什么')
+COURSE = re.compile(r'作业|课程任务|实验|报告|提交物|截止|更正|延期|(?:上交|要完成|需完成).{0,12}(?:东西|任务|材料)|上交|提交要求|交什么|什么时候交|所有要交|要交的东西|交哪些|补交|改期|取消(?:提交|实验|报告)|要交的|布置.{0,6}任务')
 QUOTES = re.compile(r'原话|原文|逐字|说了什么|哪几条|哪一句|最后一[句条]')
 FEELING = re.compile(r'感情|感受|感觉|态度|关系|恋爱|表白|好感|性格')
-DISCUSSION = re.compile(r'总结|概括|归纳|聊(?:了|过|的)?(?:些)?什么|在聊什么|聊些什么|盘点|回顾|梳理|(?:有关|相关)的(?:讨论|话题)|有什么看点|主要(?:内容|话题)|讨论了什么|群.{0,6}(?:气氛|氛围)|氛围|气氛|相处|互动|感兴趣|兴趣|喜欢.{0,18}(?:看|玩|听)|值得.{0,6}(?:看|关注|参与)|推荐|想参与|有趣|聊得怎么样')
+DISCUSSION = re.compile(r'总结|概括|归纳|聊(?:了|过|的)?(?:些)?什么|在聊什么|聊些什么|盘点|回顾|梳理|(?:有关|相关)的(?:讨论|话题)|有什么看点|主要(?:内容|话题)|讨论了什么|群.{0,6}(?:气氛|氛围)|氛围|气氛|相处|互动|球搭子|约球|缺不缺人|约起来|缺人|找.{0,4}球友|感兴趣|兴趣|喜欢.{0,18}(?:看|玩|听)|值得.{0,6}(?:看|关注|参与)|推荐|想参与|有趣|聊得怎么样')
+# Intent grammar identifies a request to select relevant material; the subject is open-ended.
+SEMANTIC = re.compile(r'(?:我想|想要|需要|想|帮我)(?:找|买|收|挑|选|看看)|(?:挑|选|推荐|找|列出).{0,8}(?:一|两|几|[1-9])(?:条|段|个|处)(?!原话|原文|引文)|(?:有没有|有无|是否有)(?:人|谁|适合|值得)|出售|转让|求购|出手|(?:卖|收|买).{1,15}(?:用过|二手)|能用来|用(?:途是|来)|用于|在出售|找.{1,8}搭子')
 MEMBER_STYLE = re.compile(r'说话(?:方式|风格|特点|习惯)|表达(?:风格|习惯|方式|特点)|发言(?:风格|习惯|特点)|措辞|口气|语气|口吻|性格|什么样的人')
 OMIT = re.compile(r'附件|文件|导出|所有(?:的)?群|全部群|所有课|各个群|跨群|分别|比较|对比|画像|设置|记住|名单|不要.{0,6}私聊|排除私聊')
 
@@ -46,7 +48,53 @@ def day_range(text, now):
     if dates[-1]!=dates[0]:label+=' 至 '+dates[-1].date().isoformat()
     return {'date':label,'start':int(dates[0].timestamp()),'end':int((dates[-1]+timedelta(days=1)).timestamp())}
 
-def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now, scope_only=False):
+def interest_terms(intent):
+    if re.search(r'没(?:有)?(?:特定|指定|明确)兴趣|不限兴趣',intent):return []
+    match=re.search(r'(?:我(?:主要|尤其|特别)?对)(.{1,80}?)(?:比较|特别|很)?感兴趣|(?:我(?:尤其|特别|比较)?(?:喜欢|关注|想参加|想找)|我的兴趣是)\s*([^。，；！？\n]{1,60})',intent)
+    subject=(match[1] or match[2]) if match else ''
+    # Expand descriptions only in semantic questions. Literal/count questions never use these terms.
+    sports=re.search(r'羽毛球|篮球|足球|排球|乒乓球|网球|球搭子|球友|约球|打球|球场',subject or intent)
+    mods=re.search(r'模组|数据包|mod\b|(?:原版|游戏).{0,12}(?:加|增|改|扩展).{0,10}(?:内容|玩法|机制)|(?:加|改|扩展).{0,8}(?:原版|游戏).{0,8}玩法',subject or intent,re.I)
+    if sports:return list(dict.fromkeys([sports[0],'约球','打不打','场地','缺人','差一','拼场','来打']))
+    if mods:return ['模组','数据包','mod','整合包','扩展包','插件','原版玩法']
+    focus=re.match(r'(.+?)(?:相关|有关|方面)(?:的|上|内容|讨论|话题|$)',subject)
+    return [v.strip(' 「」“”‘’《》') for v in re.split(r'、|[，,]|和|以及|或(?:者)?',focus[1] if focus else subject) if v.strip(' 「」“”‘’《》')][:8]
+
+def changed_scope(conn,account,question,fixed,last,now):
+    change=re.fullmatch(r'查询范围：(群聊|私聊)「([^」\n]+)」；日期：([^\n；]+?)(?:；成员：([^\n；]+))?。\n(.*)',question,re.S)
+    if not change:return None
+    kind='group' if change[1]=='群聊' else 'c2c'
+    day=day_range(change[3],now);name=change[2]
+    rows=conn.execute("SELECT id,title,kind FROM conversations WHERE platform='qq' AND account_id=? AND kind=? AND ? IN (title,display_name,peer_qq,peer_uid) AND (?='' OR id=?)",(account,kind,name,fixed,fixed)).fetchall()
+    if len(rows)!=1 or not day:
+        return {'clarification':'请核对查询范围，填写唯一会话名称或账号，以及有效日期。','pending':{'request':question,'kind':kind,'day':day}}
+    row=rows[0];extra=change[5].strip();member=change[4]
+    if member:
+        people=conn.execute("SELECT DISTINCT coalesce(nullif(sender_qq,''),sender_key) FROM messages WHERE account_id=? AND conversation_id=? AND ? IN (sender_name,sender_key,sender_qq)",(account,row['id'],member)).fetchall()
+        if kind!='group' or len(people)!=1:return {'clarification':'请填写所选群成员的唯一账号或昵称。','pending':{'request':question,'kind':kind,'day':day,'id':row['id']}}
+        member=people[0][0]
+    if extra=='沿用上一个问题。' and last and last['kind']==kind:
+        base={**last,'id':row['id'],'title':row['title'],'day':day}
+        if member:base.update(sender=member,request='分析这位成员在所选日期的表达风格。')
+        if not member and base.get('sender') and last['id']!=row['id']:
+            return {'clarification':'请补充新群中要查看的成员昵称或账号。','pending':{'request':'分析这位成员的说话方式。','need_member':True,'id':row['id'],'kind':kind,'day':day}}
+        request=base.get('request','概括所选范围的聊天。')
+        if last.get('title'):request=request.replace(last['title'],row['title'])
+        if last.get('day'):request=request.replace(last['day']['date'],day['date'])
+        base['request']=request
+        return base
+    if extra=='沿用上一个问题。':return {'clarification':'请填写在新范围要查的问题。','pending':{'request':question,'kind':kind,'day':day,'id':row['id']}}
+    resolved=resolve_lookup(conn,account,kind_text(kind)+'「'+name+'」 '+day['date']+'。'+extra,[kind],row['id'],None,None,now,verified_sender=member)
+    if not resolved:
+        if kind=='group':resolved={'id':row['id'],'title':row['title'],'kind':kind,'day':day,'mode':'discussion','request':extra,'interests':interest_terms(extra),'semantic':bool(SEMANTIC.search(extra))}
+        else:return {'clarification':'请补充在这个私聊范围想查的事项。','pending':{'request':extra,'kind':kind,'day':day,'id':row['id']}}
+    if member and resolved.get('id'):resolved['sender']=member
+    return resolved
+
+def kind_text(kind):
+    return '只看群聊' if kind=='group' else '只看私聊'
+
+def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now, scope_only=False, verified_sender=None):
     # A clarification may supply just a name/date. A new full question starts its own task.
     day=day_range(question,now)
     invalid_day=not day and re.search(r'(?<!\d)\d{4}[-年/]\d{1,2}[-月/]\d{1,2}',question)
@@ -86,10 +134,13 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now, sc
     if mode in ('count','latest') and last and re.search(r'同|这个|该群|刚才|那个|那天|当天',question):
         refers=True
         if same_entity or last['kind']=='group':kind=kind or last['kind']
+    implicit=last and last.get('kind')=='group' and not kind and not re.search(r'换|改看|另一个|其他群|私聊|联系人|「|」',question) and (DISCUSSION.search(question) or SEMANTIC.search(question) or COURSE.search(question))
+    if implicit:
+        kind='group';refers=True
     if not mode and refers and last:mode=last.get('mode','')
-    if not mode and DISCUSSION.search(text):mode='summary'
+    if not mode and (DISCUSSION.search(text) or SEMANTIC.search(text)):mode='summary'
     if not mode and re.search(r'说了什么|说过什么|几点发|最后发',question):mode='quotes'
-    if not scope_only and not mode and not (DISCUSSION.search(text) or MEMBER_STYLE.search(text) or group_ref or day_ref or re.fullmatch(r'(?:他|她|对方|那个人)(?:呢|怎么样)?[？?。]*',question.strip())):return {}
+    if not scope_only and not mode and not (DISCUSSION.search(text) or SEMANTIC.search(text) or MEMBER_STYLE.search(text) or group_ref or day_ref or re.fullmatch(r'(?:他|她|对方|那个人)(?:呢|怎么样)?[？?。]*',question.strip())):return {}
     # Only resolve private aliases when this request explicitly grants that scope,
     # or the user specifically refers to the preceding private lookup.
     allowed=[kind] if kind and (kind in kinds or kind=='c2c' and (refers and last and last['kind']==kind or answer and pending.get('kind')=='c2c')) else kinds
@@ -126,7 +177,7 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now, sc
     target=matches[0] if len(matches)==1 else None
     if not day:day=day_range(original,now) if answer else None
     if not day and answer:day=pending.get('day')
-    if not day and not invalid_day and last and (day_ref or switching or same_entity and (mode in ('count','latest','export') or last.get('sender') and person_ref)):day=last.get('day')
+    if not day and not invalid_day and last and (implicit and target and target['id']==last['id'] or day_ref or switching or same_entity and (mode in ('count','latest','export') or last.get('sender') and person_ref)):day=last.get('day')
     # Ignore broad questions and ordinary unscoped conversation.
     if not (matches or unknown_named or group_ref or day_ref or person_ref or answer or switching):return {}
     if not target or invalid_day or (day_ref and not day):
@@ -138,19 +189,20 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now, sc
         return {'clarification':prompt,'pending':{'request':original,'id':target['id'] if target else None,'day':day,'kind':kind or ('c2c' if person_ref and mode=='relationship' else None)}}
     if scope_only:
         return {'id':target['id'],'day':day,'kind':'group','mode':'discussion'} if day and target['kind']=='group' else {}
-    sender=''
+    sender=verified_sender or '';intent=text
+    if mode=='discussion' and not day:return {'clarification':'请补充要查看的日期。','pending':{'request':original,'kind':target['kind'],'id':target['id'],'day':None}}
     if target['kind']=='group' and day and mode not in ('count','latest','last_outgoing','export'):
         intent=text
         for alias in sorted(aliases(target),key=len,reverse=True):
             intent=intent.replace(alias,' ')
         member_style=MEMBER_STYLE.search(intent)
-        if member_style or DISCUSSION.search(intent):
+        if member_style or DISCUSSION.search(intent) or SEMANTIC.search(intent):
             # Scope markers, quoted evidence and an assignment in the group title are not query terms.
-            literal_task=keyword_request and re.search(r'含|包含|关键词|出现|条数|多少条',intent)
-            course_task=COURSE.search(intent) and re.search(r'布置|截止|提交要求|什么时候交|何时交|哪些作业|有什么作业|作业要求|课程任务',intent)
+            literal_task=keyword_request and (re.search(r'含|包含|关键词|出现|条数|多少条',intent) or any(v not in aliases(target) for v in explicit_terms) and re.search(r'提到|提过|提及',intent))
+            course_task=COURSE.search(intent) and re.search(r'布置|截止|提交要求|什么时候交|何时交|哪些作业|有什么作业|作业要求|课程任务|所有作业|全部作业|补交|改期',intent)
             if not literal_task and not course_task:
                 mode='discussion'
-                if member_style:
+                if member_style and not verified_sender:
                     where="account_id=? AND platform='qq' AND conversation_id=?"
                     members=conn.execute(f"SELECT DISTINCT sender_qq,sender_key,sender_name FROM messages WHERE {where}",(account,target['id'])).fetchall()
                     def mentions(value,where):
@@ -192,14 +244,6 @@ def resolve_lookup(conn, account, question, kinds, fixed, last, pending, now, sc
         return {'clarification':'请补充要查的起止日期。','pending':{'request':original,'id':target['id'],'day':None,'kind':target['kind']}}
 
     if mode in ('count','latest') and last and not day and target['id']==last['id']:day=last.get('day')
-    interests=[]
-    if mode=='discussion' and not re.search(r'没(?:有)?(?:特定|指定|明确)兴趣|不限兴趣',intent):
-        interest=re.search(r'(?:我(?:主要|尤其|特别)?对)(.{1,80}?)(?:比较|特别|很)?感兴趣|(?:我(?:尤其|特别|比较)?(?:喜欢|关注)|我的兴趣是)\s*([^。，；！？\n]{1,60})',intent)
-        if interest:
-            subjects=interest[1] or interest[2]
-            # A modifier such as “海洋摄影相关的器材和交流” names one subject, not two OR terms.
-            focus=re.match(r'(.+?)(?:相关|有关|方面)(?:的|上|内容|讨论|话题|$)',subjects)
-            subjects=focus[1] if focus else subjects
-            interests=[v.strip(' 「」“”‘’《》') for v in re.split(r'、|[，,]|和|以及|或(?:者)?',subjects) if v.strip(' 「」“”‘’《》')][:8]
-    return {'interests':interests,'id':target['id'],'kind':target['kind'],'title':target['title'],'day':day,'mode':mode,'literal':literal,'topic':topic,'limit':limit,'sender':sender,
+    interests=interest_terms(intent) if mode=='discussion' else []
+    return {'semantic':bool(mode=='discussion' and SEMANTIC.search(intent)),'interests':interests,'id':target['id'],'kind':target['kind'],'title':target['title'],'day':day,'mode':mode,'literal':literal,'topic':topic,'limit':limit,'sender':sender,
             'request':original if not (switching and original==question and last and not (COURSE.search(question) or FEELING.search(question) or QUOTES.search(question))) else last.get('request',question)}

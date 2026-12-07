@@ -8,7 +8,7 @@ from .errors import CoreError
 from .ai import MESSAGE_COLUMNS,projection,encode,digest,now,integer
 from .ai_compression import pack
 from . import ai_context
-from .workspace_lookup import action_text, day_range, resolve_lookup
+from .workspace_lookup import action_text, changed_scope, day_range, resolve_lookup, small_number
 from .student_roster import roster_target, student_roster
 from .private_reply_status import private_reply_status
 
@@ -321,6 +321,65 @@ class WorkspaceAgent:
         if running and row['status']!='running':raise CoreError('AGENT_STALE','任务已结束。')
         return dict(row)
 
+    def _pick_followup(self,conn,account,question,chain,past,last,context,local):
+        if not last or last.get('sender') or last.get('kind')!='group' or not last.get('day') or not chain or chain[-1]['status']!='completed':return None
+        # A reference to a recommendation never grants a different group/date or another task.
+        if re.search(r'群聊|私聊|换群|换到|换成|改看|另外|另一个|「|」|昨天|今天|明天|上周|日期',question) or day_range(question,local):return None
+        if re.search(r'群',question) and not re.search(r'群友|群里谁',question):return None
+        index=re.search(r'第\s*([一二两三四五六七八九十]|\d{1,2})\s*(?:个|段|条|组)',question)
+        short=re.search(r'一句话|一句[说讲]|缩成一句|精简|简短点|短一点|再短点',question)
+        detail=index and re.search(r'谁|哪位|最先|起头|发起|原话|时间|几点',question)
+        if not(short or detail):return None
+        if not re.search(r'刚才|刚刚|上面|上次|前面|每段|各用|这[几两三段个]|推荐|第.{1,3}段|^(?:太长了[。，])?(?:请)?(?:缩|精简|再短|简短)',question):return None
+        origin_id=past.get('pick_origin') or chain[-1]['id']
+        origin=next((row for row in reversed(chain) if row['id']==origin_id),None)
+        if not origin:return None
+        source=json.loads(origin['context_json']);saved=json.loads(origin['answer_json'])
+        target=source.get('lookup',{})
+        if (target.get('id'),target.get('day'))!=(last['id'],last['day']):return None
+        picks=saved.get('recommendations',[])
+        if not picks and target.get('mode')=='discussion':
+            # Older releases saved numbered, formally cited sections without a separate segment object.
+            citations={c['quote']:c['reference'] for c in self._citations(conn,origin,source,saved)}
+            blocks=saved.get('answer','').split('\n\n')
+            for i,line in enumerate(blocks[:-1]):
+                m=re.fullmatch(r'(\d+)\. (.+)',line,re.S)
+                if m and int(m[1])==len(picks)+1 and blocks[i+1] in citations:
+                    picks.append({'reason':m[2],'reference':citations[blocks[i+1]]})
+        if not picks:return None
+        context['lookup']=target;context['allowed_kinds']=['group'];context['pick_origin']=origin_id
+        n=small_number(index[1]) if index else None
+        if n is not None and not 1<=n<=len(picks):return {'answer':f'上一轮共推荐 {len(picks)} 段，请指定其中一段。'}
+        result=[];refs=[]
+        for order,pick in enumerate(picks,1):
+            if n is not None and n!=order:continue
+            ref=pick.get('reference')
+            if ref not in saved.get('evidence_ids',[]) or ref not in source.get('refs',{}):return {'answer':'该段来源已失效，请重新查询。'}
+            day=target['day']
+            try:
+                m=self._ref(source,ref,account)
+                segment=[self._ref(source,key,account) for key in dict.fromkeys([ref,*pick.get('references',[])])]
+            except CoreError:return {'answer':'该段原消息已变化或不可用，请重新查询。'}
+            if any(msg['conversation_id']!=target['id'] or not day['start']<=msg['sent_at']<day['end'] for msg in segment):raise CoreError('SCOPE_NOT_ALLOWED','该段已不属于所选范围。')
+            ref=self._reference(context,m);refs.append(ref)
+            context.setdefault('read_ids',[]).append(m['id'])
+            if short and not detail:
+                brief=pick.get('brief') or re.split(r'(?<=[。！？])',pick['reason'])[0]
+                result.append(str(order)+'. '+brief)
+            else:
+                earliest=min(segment,key=lambda msg:(msg['sent_at'],msg['id']))
+                before=conn.execute(f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE account_id=? AND conversation_id=? AND platform='qq' AND sent_at>=? AND (sent_at,id)<=(?,?) ORDER BY sent_at DESC,id DESC LIMIT 16",(account,target['id'],max(day['start'],earliest['sent_at']-300),earliest['sent_at'],earliest['id'])).fetchall()
+                rows=[]
+                nearby={row['id']:projection(row) for row in before}
+                nearby.update({msg['id']:msg for msg in segment})
+                for msg in sorted(nearby.values(),key=lambda msg:(msg['sent_at'],msg['id'])):
+                    if not msg['text'].strip():continue
+                    key=self._reference(context,msg)
+                    if msg['id'] not in context['read_ids']:context['read_ids'].append(msg['id'])
+                    rows.append([key,msg['local_time'][:10]+' '+msg['local_time'][11:16],msg['sender_name'] or '未知发言人',msg['text']])
+                return {'records':rows,'representative':ref,'reason':pick['reason'],'index':order,'opener':bool(re.search(r'先|发起|起头|开头|最早|提出',question))}
+        return {'answer':'\n'.join(result),'evidence_ids':refs}
+
     def begin(self,account_id,question,session_id='',edit_run_id='',context_bytes=40000,conversation_id='',attachment_ids=None):
         if not isinstance(question,str) or not 1<=len(question.strip())<=8000:raise CoreError('INVALID_PARAMS','请输入1–8000字的问题。')
         if not integer(context_bytes,2000,60000):raise CoreError('INVALID_PARAMS','对话上下文额度无效。')
@@ -380,7 +439,8 @@ class WorkspaceAgent:
                             (account_id,recovered['id'],saved_day['start'],saved_day['end'],encode(read_ids))).fetchone()[0]
                         if count==len(read_ids):last={**recovered,'day':saved_day}
             pending=past.get('pending_lookup') if prior and prior['status']=='needs_input' else None
-            lookup=resolve_lookup(conn,account_id,question,kinds,conversation_id,last,pending,local) if card_target is None and not files else {}
+            override=changed_scope(conn,account_id,question,conversation_id,last,local) if card_target is None and not files else None
+            lookup=override if override is not None else resolve_lookup(conn,account_id,question,kinds,conversation_id,last,pending,local) if card_target is None and not files else {}
             if lookup.get('id'):kinds=[lookup['kind']]
             allowed=[r for r in previous if set(json.loads(r['context_json']).get('allowed_kinds',['group','c2c'])).issubset(kinds)]
             if lookup:allowed=[]
@@ -408,6 +468,10 @@ class WorkspaceAgent:
                 counts=conn.execute("SELECT count(*) messages,count(DISTINCT conversation_id) conversations FROM messages WHERE account_id=? AND platform='qq' AND sent_at>=? AND sent_at<? AND conversation_id IN (SELECT id FROM conversations WHERE account_id=? AND kind='c2c')",(account_id,start,end,account_id)).fetchone()
                 source_scope={'kind':'c2c','start':start,'end':end,'messages':counts['messages'],'conversations':counts['conversations'],'notice':'只需批量检索指定日期活跃的私聊记录，无需逐个打开全部历史联系人。'}
             run_id=uuid.uuid4().hex;stamp=now();context={'refs':{},'hashes':{},'inspected':{},'allowed_kinds':kinds,'conversation_id':conversation_id,'profile_task':profile_task,'image_target':image_target,'task':task,'source_scope':source_scope}
+            followup=self._pick_followup(conn,account_id,question,chain,past,last,context,local) if not files and card_target is None and override is None and not private and not (lookup.get('id') and last and lookup['id']!=last['id']) else None
+            if followup:lookup=context['lookup'];kinds=['group'];context['profile_task']=False
+            elif not files and override is None and not private and re.fullmatch(r'(?:那|刚才|刚刚|推荐的|请问|请|上面|的|\s)*第\s*(?:[一二两三四五六七八九十]|\d{1,2})\s*(?:个|段|条|组)[^「」群]{0,60}(?:谁|先提|原话|时间|几点)[^「」群]{0,55}',question) and not day_range(question,local):
+                lookup={'clarification':'当前分支的上一轮没有这段可核对的推荐。你指的是哪段讨论？','pending':{'request':question,'kind':'group','id':None,'day':None}}
             needs_day=bool(lookup.get('clarification'))
             fixed=lookup.get('id') or conversation_id
             focused=focused_chat_read(conn,account_id,question,kinds,fixed,requested,local) if card_target is None and not files and not task['markdown'] and not needs_day else None
@@ -427,6 +491,7 @@ class WorkspaceAgent:
             conn.execute('INSERT INTO workspace_turns VALUES(?,?,?)',(run_id,session_id,parent))
             conn.executemany('INSERT INTO workspace_run_attachments VALUES(?,?)',[(run_id,f['id']) for f in files])
             conn.execute('UPDATE workspace_sessions SET head_id=?,title=?,updated_at=? WHERE id=?',(run_id,question.strip()[:60] if session['title']=='新对话' and not parent else session['title'],stamp,session_id))
+        if followup:return {'run_id':run_id,'session_id':session_id,'pick_followup':followup}
         if card_target is not None:
             return {'run_id':run_id,'session_id':session_id,'student_card_query':True}
         if needs_day:
@@ -906,6 +971,10 @@ class WorkspaceAgent:
                 if context.get('profile_task') and not context.get('read_ids') and not context.get('profile_empty_scope'):raise CoreError('AI_EVIDENCE_INVALID','画像分析须先读取对应会话已核验的压缩上下文或原记录，不能仅凭旧回答或图片候选推断。',{'required_tool':'read_context或search_messages','conversation_id':context.get('conversation_id','')})
                 automatic=[ref for ref,key in context['refs'].items() if key in context.get('read_ids',[])][:100]
                 evidence=self._validate_refs(context,result.get('evidence_ids',automatic),account_id)
+                if 'recommendations' in result:
+                    picks=result['recommendations']
+                    if context.get('lookup',{}).get('mode')!='discussion' or not isinstance(picks,list) or not all(isinstance(p,dict) and isinstance(p.get('reason'),str) and isinstance(p.get('brief',''),str) and p.get('reference') in result.get('evidence_ids',[]) and isinstance(p.get('references',[]),list) and len(p.get('references',[]))<=5 and all(isinstance(key,str) and context['refs'].get(key) in context.get('read_ids',[]) for key in p.get('references',[])) for p in picks):
+                        raise CoreError('AI_EVIDENCE_INVALID','推荐必须逐段对应本次已读取的群消息。')
                 if context['hashes'] and not evidence:raise CoreError('AI_EVIDENCE_INVALID','最终分析须附已读取的来源编号。',{'available_references':list(context['refs'])[:80]})
                 selected=[]
                 if context['hashes']:
@@ -943,7 +1012,7 @@ class WorkspaceAgent:
                     own=conn.execute('SELECT kind FROM conversations WHERE id=?',(group,)).fetchone();setting=conn.execute('SELECT settings_json FROM ai_group_settings WHERE conversation_id=?',(group,)).fetchone()
                     if not own or own[0] not in ('group','c2c') or not self.service.chat_memory.enabled(conn,group):continue
                     self.service.ai._save_memory(conn,group,'group:workspace-tools','group','group','workspace',{'title':'会话工具任务记忆','body':'已按用户请求执行 '+activity['tool']+'；此项仅记录统计或文件任务，不据此判断会话氛围。','last_request':run['question'],'range':activity,'evidence_ids':[]},run_id,stamp)
-            status='cancelled' if cancelled else 'failed' if error else 'needs_input' if pending else 'partial' if context.get('lookup',{}).get('mode') in ('style','relationship') and result.get('partial_analysis') is True else 'completed'
+            status='cancelled' if cancelled else 'failed' if error else 'needs_input' if pending else 'partial' if (context.get('pick_origin') or context.get('lookup',{}).get('mode') in ('style','relationship')) and result.get('partial_analysis') is True else 'completed'
             conn.execute('UPDATE workspace_runs SET status=?,answer_json=?,error=?,updated_at=? WHERE id=?',(status,encode(result),str(error)[:500],now(),run_id))
             link=conn.execute('SELECT session_id FROM workspace_turns WHERE run_id=?',(run_id,)).fetchone()
             if link:conn.execute('UPDATE workspace_sessions SET updated_at=? WHERE id=?',(now(),link[0]))
@@ -1013,7 +1082,9 @@ class WorkspaceAgent:
         with self.storage.connect() as conn:
             files=[dict(f) for f in conn.execute('SELECT a.id,a.filename,a.mime,length(a.data) bytes FROM workspace_attachments a JOIN workspace_run_attachments l ON l.attachment_id=a.id WHERE l.run_id=? AND a.account_id=?',(row['id'],row['account_id']))]
             citations=self._citations(conn,row,context,result)
-        return {**{k:row[k] for k in ('id','question','status','created_at','error')},'attachments':files,'answer':result.get('answer',''),'citations':citations,'source_messages':len(context.get('hashes',{})),
+        target=context.get('lookup',{});day=target.get('day') or {}
+        scope={'kind':target['kind'],'title':target['title'],'date':day.get('date',''),'sender':target.get('sender','')} if target.get('id') else None
+        return {'query_scope':scope,**{k:row[k] for k in ('id','question','status','created_at','error')},'attachments':files,'answer':result.get('answer',''),'citations':citations,'source_messages':len(context.get('hashes',{})),
                 'steps':[{'name':e['name'],'at':e['at'],'error':e['result'].get('error',''),**{k:e['result'][k] for k in ('member_count','batches','selected_messages','reused_messages','raw_messages','compressed_messages','missing_images','notes','validation_notes','reading_mode','short_context') if k in e['result']}} for e in json.loads(row['events_json'])],'artifacts':self.artifacts(row['account_id'],row['id'])}
 
     def history(self,account_id,limit=20):

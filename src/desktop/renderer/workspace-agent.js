@@ -40,6 +40,18 @@ function resetWorkspaceChats(conversation=''){
 }
 
 function renderWorkspaceControls(){
+ const scopeBox=$('#workspace-query-scope'),latest=workspaceUI.turns.at(-1),target=latest?.query_scope;
+ scopeBox.hidden=!target||!!workspaceUI.edit||workspaceUI.busy;
+ if(scopeBox.hidden)scopeBox.open=false;
+ if(target){
+  const kind=target.kind==='group'?'群聊':'私聊';
+  $('#workspace-query-label').textContent=kind+' · '+target.title+(target.sender?' · '+target.sender:'')+' · '+(target.date||'已导入范围')+(latest.source_messages?' · 已核对 '+latest.source_messages+' 条':latest.steps?.some(s=>s.name==='statistics')?' · 本地统计':'')+'　修改范围';
+  if(scopeBox.dataset.turn!==latest.id||!scopeBox.open){
+   scopeBox.dataset.turn=latest.id;$('#workspace-query-name').value=target.title;$('#workspace-query-name').readOnly=!!workspaceUI.conversation;
+   $('#workspace-query-day').value=target.date;$('#workspace-query-member').value=target.sender||'';$('#workspace-query-member-field').hidden=!target.sender;
+  }
+ }
+
  const runs=workspaceSessionRuns(),own=!!runs.length,current=runs.at(-1);
  const switching=workspaceUI.switchingBranches.has(workspaceDraftKey());
  $('#workspace-agent-run').disabled=switching||(own&&!workspaceUI.session);
@@ -217,6 +229,15 @@ document.addEventListener('DOMContentLoaded',()=>{
   finally{workspaceUI.switchingBranches.delete(draftKey);if(visible())renderWorkspaceControls();}
  });
  $('#workspace-chat-edit-cancel').addEventListener('click',()=>{workspaceUI.edit='';workspaceUI.attachments=[];$('#workspace-agent-question').value='';saveWorkspaceDraft();renderWorkspaceControls();});
+ $('#workspace-query-apply').addEventListener('click',()=>{
+  const target=workspaceUI.turns.at(-1)?.query_scope;
+  if(!target||workspaceUI.busy)return;
+  const name=$('#workspace-query-name').value.trim(),date=$('#workspace-query-day').value.trim(),member=$('#workspace-query-member').value.trim();
+  if(!name||!date||target.sender&&!member){toast('请填写会话、日期及所选成员。','error');return;}
+  const input=$('#workspace-agent-question'),body=input.value.replace(/^查询范围：[^\n]*。\n/,'').trim()||'沿用上一个问题。';
+  input.value='查询范围：'+(target.kind==='group'?'群聊':'私聊')+'「'+name+'」；日期：'+date+(target.sender?'；成员：'+member:'')+'。\n'+body;
+  $('#workspace-query-scope').open=false;saveWorkspaceDraft();input.focus();
+ });
  $('#workspace-agent-question').addEventListener('input',saveWorkspaceDraft);
  $('#workspace-agent-form').addEventListener('submit',async event=>{
   event.preventDefault();

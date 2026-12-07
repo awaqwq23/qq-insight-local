@@ -5,10 +5,10 @@ const profile={id:'synthetic-capacity',model:'synthetic',provider:'openai-compat
 const store={data:{activeAccountId:'synthetic',activeModelProfileId:profile.id,modelProfiles:[profile]},getModelApiKey:()=> 'synthetic'};
 // Simulated provider tokenizer counts two UTF-8 bytes per token.
 const promptTokens=request=>Math.ceil(Buffer.byteLength(request.system+request.user)/2);
-async function run(responses,{padding=0,budget=8192,readResult,finishError,focused,upstreamError,lookup}={}){
+async function run(responses,{padding=0,budget=8192,readResult,finishError,focused,upstreamError,lookup,pick_followup}={}){
  let calls=0;const rejected=[],requests=[],finished=[];
  const agent=createWorkspaceAgent({settings:()=>store,rpc:async(method,p)=>{
-  if(method==='workspace.begin')return {lookup,focused_read:focused,run_id:'synthetic-run',session_id:'synthetic-chat',tools,allowed_kinds:['c2c'],previous_turns:[],memory_context:{},context_notice:{},task:{request:'今天我有哪些私聊没回复，有什么重要的事？'}};
+  if(method==='workspace.begin')return {lookup,pick_followup,focused_read:focused,run_id:'synthetic-run',session_id:'synthetic-chat',tools,allowed_kinds:['c2c'],previous_turns:[],memory_context:{},context_notice:{},task:{request:'今天我有哪些私聊没回复，有什么重要的事？'}};
   if(method==='ai.budget.get')return {output_tokens:budget};
   if(method==='ai.call.reserve')return {attempt:'synthetic-attempt'};
   if(method==='ai.call.settle')return {};
@@ -90,6 +90,36 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
  assert.doesNotMatch(combinePicks.finished.at(-1).result.answer,/3\. 合成看点|缺少可独立核对/);
  const repairedPicks=await run([{answer:'两段都值得一看。',references:['r0','r1','r3']},picks],{lookup:picksLookup,readResult:readPicks});
  assert.ifError(repairedPicks.error);assert.equal(repairedPicks.calls,2);assert.deepEqual(repairedPicks.finished.at(-1).result.evidence_ids,['r0','r3']);
+ const probe={index:2,representative:'r2',reason:'约球时间',opener:true,records:[['r1','2026-01-01 10:00','甲','去球场吗？'],['r2','2026-01-01 10:02','乙','我也来']]};
+ const initiator=await run([{opening:'r1'}],{pick_followup:probe});
+ assert.ifError(initiator.error);assert.equal(initiator.calls,1);assert.deepEqual(initiator.finished.at(-1).result.evidence_ids,['r1']);assert.match(initiator.finished.at(-1).result.answer,/10:00 · 甲/);
+ assert.match(initiator.requests[0].system,/JSON/);assert.ok(initiator.requests[0].max_tokens>512);
+ const rejectedOpener=await run([],{pick_followup:probe,upstreamError:Object.assign(Error('模型接口 HTTP 400'),{code:'MODEL_HTTP_ERROR'})});
+ assert.ifError(rejectedOpener.error);const fallback=rejectedOpener.finished.at(-1).result;assert.equal(fallback.partial_analysis,true);assert.deepEqual(fallback.evidence_ids,['r2']);assert.match(fallback.answer,/发起人未确认/);
+ const unknownStart=await run([{opening:'r99'}],{pick_followup:probe});
+ assert.ifError(unknownStart.error);assert.match(unknownStart.finished.at(-1).result.answer,/无法确定谁最先/);
+ const courseRows=['A 实验周二 17:00 上交','B 报告周三 18:00 交','A 调整到 23:30','A 取消，B 截止照旧','B 可以补交到周四'].map((v,i)=>['r'+i,'d'+(i%2),'12:00','p0',v,{}]);
+ const homework=await run([({records})=>{assert.equal(records.length,5);return {answer:'A 曾改至 23:30，随后取消。B 原定周三 18:00，允许周四补交。',references:['r0','r2','r3','r1','r4']};}],{lookup:{...lookup,mode:'course',request:'整理所有要完成或上交的任务，区分改期、取消和补交。'},readResult:({name})=>name==='statistics'?{totals:{messages:5}}:{days:{d0:'2026-01-01',d1:'2026-01-02'},people:{p0:{name:'合成人'}},messages:courseRows,has_more:false}});
+ assert.ifError(homework.error);assert.equal(homework.calls,1);assert.match(homework.finished.at(-1).result.answer,/已核对全部 5 条/);assert.deepEqual(homework.finished.at(-1).result.evidence_ids,['r0','r2','r3','r1','r4']);
+ const sportsRows=['刚买了球拍','啊','打不打？','去上次的场地吧'].map((t,i)=>['r'+i,'d0','18:19','p0',t,{}]);
+ const invite=await run([{answer:'有人发起邀请并讨论场地，未说明人数。',references:['r2','r3']}],{lookup:{...lookup,request:'找球搭子，约起来了没有，缺不缺人？',interests:['球拍','约球'],semantic:true},readResult:({name,arguments:args})=>{
+  if(name==='statistics')return {totals:{messages:args.queries?1:4}};
+  assert.equal(args.queries,undefined);return {days:{d0:'2026-01-01'},people:{p0:{name:'合成人'}},messages:sportsRows,has_more:false};
+ }});
+ assert.ifError(invite.error);assert.match(invite.finished.at(-1).result.answer,/已核对该范围全部 4 条/);assert.match(invite.finished.at(-1).result.answer,/打不打/);
+ const saleLookup={...lookup,request:'我需要在宿舍做面包，帮我挑一条真实出售的聊天。',semantic:true};
+ const sale=await run([{terms:['烤箱','面包机']},{recommendations:[{reason:'有群友正在出售。',brief:'可看这条出售信息。',references:['r1']}]}],{lookup:saleLookup,readResult:({name,arguments:args})=>{
+  if(name==='statistics')return {totals:{messages:args.queries?1:500}};
+  assert.deepEqual(args.queries,['烤箱','面包机']);assert.equal(args.neighbors,2);
+  return {days:{d0:'2026-01-01'},people:{p0:{name:'合成人'}},messages:[['r0','d0','10:00','p0','能发张照片吗？',{}],['r1','d0','10:01','p0','出一台烤箱。',{}]],has_more:false};
+ }});
+ assert.ifError(sale.error);assert.equal(sale.calls,2);assert.match(sale.finished.at(-1).result.answer,/群消息 500 条.*相邻发言共核对 2 条/);assert.match(sale.finished.at(-1).result.answer,/出一台烤箱/);
+ const limitedRows=Array.from({length:40},(_,i)=>['r'+i,'d0','10:00','p0','合成讨论'+i,{}]);
+ const capped=await run([picks],{lookup:picksLookup,readResult:({name,arguments:args})=>{
+  if(name==='statistics')return {totals:{messages:2000}};
+  assert.equal(args.offset,0);return {days:{d0:'2026-01-01'},people:{p0:{name:'合成人'}},messages:limitedRows,has_more:true,next_offset:40};
+ }});
+ assert.ifError(capped.error);assert.equal(capped.calls,1);assert.match(capped.finished.at(-1).result.answer,/先核对其中 40 条，余下材料未评估/);
  const noRecommendation=await run([{answer:'没有找到相关讨论。',references:['r570']}],{lookup:{...lookup,interests:['管风琴']},readResult:readGroup});
  assert.ifError(noRecommendation.error);assert.doesNotMatch(noRecommendation.finished.at(-1).result.answer,/合成游戏模组/);
  const first=await run([finish],{budget:16384});assert.ifError(first.error);assert.equal(first.calls,1);

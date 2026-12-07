@@ -121,6 +121,63 @@ class WorkspaceChatsTest(unittest.TestCase):
         self.assertEqual([c['reference'] for c in remaining],[refs[1]])
         with self.assertRaises(CoreError):agent.citation_context(**args)
 
+    def test_scoped_recommendation_followups_keep_segment_and_branch(self):
+        a=self.app.workspace_agent
+        with self.app.storage.connect() as conn:
+            for i,text in enumerate(['观星图','去球场吗','我可以打球']):
+                self.add_message(conn,'seg-'+str(i),'group-b',text,104400+i)
+        first=a.begin('a','推荐「group-b」1970-01-02的两段有趣讨论。')
+        wire=a.tool(first['run_id'],'a','read_context');refs=[r[0] for r in wire['messages']]
+        picks=[{'reason':'看星图。','brief':'看星图。','reference':refs[0]},{'reason':'球友约球。','brief':'球友约球。','reference':refs[2]}]
+        a.finish(first['run_id'],'a',{'answer':'两个看点','recommendations':picks,'evidence_ids':[refs[0],refs[2]]})
+        begin=lambda q,**kw:a.begin('a',q,session_id=first['session_id'],**kw)
+        short=begin('太长了，把刚才推荐的两段各用一句话说清楚。')
+        self.assertEqual(short['pick_followup']['answer'],'1. 看星图。\n2. 球友约球。')
+        a.finish(short['run_id'],'a',short['pick_followup'])
+        detail=begin('第二段是谁先提的？给原话和时间。')
+        source=detail['pick_followup'];self.assertEqual(source['reason'],'球友约球。')
+        self.assertEqual([r[-1] for r in source['records']][-2:],['去球场吗','我可以打球'])
+        self.assertNotEqual(source['records'][-2][0],source['representative'])
+        a.finish(detail['run_id'],'a',{'answer':'已核对。'})
+        switch=begin('查询范围：群聊「group-a」；日期：1970-01-03。\n沿用上一个问题。')
+        self.assertEqual((switch['lookup']['id'],switch['lookup']['day']['date']),('group-a','1970-01-03'))
+        a.finish(switch['run_id'],'a',{'answer':'新范围无推荐。'})
+        self.assertIn('clarification',begin('第二段是谁先提的？'))
+        other=a.begin('a','第二段是谁先提的？')
+        self.assertIn('clarification',other)
+
+    def test_scope_form_replaces_member_when_question_uses_pronoun(self):
+        a=self.app.workspace_agent
+        with self.app.storage.connect() as conn:
+            self.add_message(conn,'m-a','group-b','A自己的合成原话',104400)
+            self.add_message(conn,'m-b','group-b','B自己的合成原话',104402)
+            conn.execute("UPDATE messages SET sender_qq='200002',sender_key='userB',sender_name='LocalUser2' WHERE id='m-b'")
+        first=a.begin('a','看「group-b」1970-01-02。分析合成人的表达习惯，附自己的原话。')
+        a.tool(first['run_id'],'a','read_context');a.finish(first['run_id'],'a',{'answer':'A的表达习惯。'})
+        next_turn=a.begin('a','查询范围：群聊「group-b」；日期：1970-01-02；成员：LocalUser2。\n概括他的表达习惯，附两句他自己的原话。',session_id=first['session_id'])
+        self.assertEqual((next_turn['lookup']['mode'],next_turn['lookup']['sender']),('discussion','200002'))
+        wire=a.tool(next_turn['run_id'],'a','read_context')
+        self.assertEqual([r[4] for r in wire['messages']],['B自己的合成原话'])
+        a.finish(next_turn['run_id'],'a',{'answer':'B的表达习惯。'})
+        self.assertEqual(a.get_session(first['session_id'],'a')['items'][-1]['query_scope']['sender'],'200002')
+
+    def test_semantic_tasks_and_interest_aliases_keep_literal_search_exact(self):
+        a=self.app.workspace_agent
+        for text,mode,term in [
+            ('有没有人在找球搭子？那天约起来了没有，缺不缺人？给原话和时间。','discussion','缺人'),
+            ('我喜欢给原版游戏加新内容、改变玩法。推荐两段。','discussion','数据包'),
+            ('想省点钱收前人用过的上课用书。是否有人出售？给一条原话和时间。','discussion',None),
+            ('有没有人卖戴在耳朵上听歌的？要一条在卖的原话。','discussion',None),
+            ('这里所有要交的东西都帮我理一下，后来改过的和原定时间分清。','course',None),
+            ('整理所有要完成或上交的任务，确认哪些取消或补交。','course',None),
+            ('列出所有含“模组”二字的消息原文和时间。','quotes',None)]:
+            run=a.begin('a','看「group-b」1970-01-02 至 1970-01-08。'+text)
+            lookup=run['lookup'];self.assertEqual(lookup['mode'],mode,text)
+            self.assertEqual(lookup['day']['end']-lookup['day']['start'],7*86400)
+            if term:self.assertIn(term,lookup['interests'])
+            if mode=='quotes':self.assertEqual(lookup['literal'],'模组')
+            a.finish(run['run_id'],'a',{'answer':'测试完成。'})
+
     def test_group_member_scope_is_applied_by_the_core(self):
         agent=self.app.workspace_agent
         with self.app.storage.connect() as conn:

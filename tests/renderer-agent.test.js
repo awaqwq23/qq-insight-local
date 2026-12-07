@@ -139,6 +139,7 @@ app.whenReady().then(async()=>{
   assert.deepEqual(await js(`return [$('#workspace-agent-question').value,$('#workspace-agent-history').textContent.includes('首问'),$('#workspace-agent-cancel').hidden];`),['',true,false]);
   await js(`$('#workspace-agent-question').value='下一条草稿';$('#workspace-agent-question').dispatchEvent(new Event('input'));$('#workspace-agent-cancel').click();finishCreate();`);await tick();
   assert.deepEqual(await js(`return [runCalls,$('#workspace-agent-question').value,$('#workspace-agent-cancel').hidden];`),[0,'下一条草稿',true]);
+  assert.deepEqual(await js("workspaceUI.turns=[{id:'scope-test',source_messages:8,query_scope:{kind:'group',title:'合成一组',date:'2026-01-01'}}];workspaceUI.edit='';renderWorkspaceControls();const panel=$('#workspace-query-scope');panel.open=true;$('#workspace-query-name').value='合成二组';$('#workspace-query-day').value='2026-01-02';$('#workspace-agent-question').value='当天有多少条消息？';$('#workspace-query-apply').click();return [panel.hidden,$('#workspace-agent-question').value];"),[false,'查询范围：群聊「合成二组」；日期：2026-01-02。\n当天有多少条消息？']);
   console.log('Agent chat UI passed: separate saved chats, followup/session binding, edit/regenerate branch, rename, draft preservation, failed-send preservation, files, failure deletion, account/chat races and 1200/1540 layout; synthetic only.');
  }catch(error){console.error(error);process.exitCode=1;}finally{win.destroy();app.exit(process.exitCode||0);}
 });
