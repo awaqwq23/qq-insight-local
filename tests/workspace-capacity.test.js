@@ -68,6 +68,19 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
  assert.deepEqual(JSON.parse(targeted.requests[0].user).direct_refs,['r2']);
  assert.match(targeted.finished.at(-1).result.answer,/群消息 571 条，直接提及“星图”的有 1 条，连同相邻发言共核对 5 条/);
  assert.doesNotMatch(targeted.finished.at(-1).result.answer,/（r2）/);
+ const picksLookup={...lookup,request:'我没有指定兴趣，挑两段值得回看的讨论，说说理由。'};
+ const readPicks=({name})=>name==='statistics'?{totals:{messages:5}}:{days:{d0:'2026-01-01'},people:{p0:{name:'合成人'}},messages:neighborhood,has_more:false};
+ const picks={recommendations:[
+  {reason:'第一段讨论地图。',references:['r99','r0','r1','r2']},
+  {reason:'第二段讨论观测。',references:['r0','r3','r4']}
+ ]};
+ const split=await run([picks],{lookup:picksLookup,readResult:readPicks});
+ assert.ifError(split.error);assert.equal(split.calls,1);
+ const picked=split.finished.at(-1).result;
+ assert.match(picked.answer,/第一段讨论地图。\n\n2026-01-01 12:00 · 合成人\n合成邻条0[\s\S]*第二段讨论观测。\n\n2026-01-01 12:00 · 合成人\n合成邻条3/);
+ assert.deepEqual(picked.evidence_ids,['r0','r3']);
+ const repairedPicks=await run([{answer:'两段都值得一看。',references:['r0','r1','r3']},picks],{lookup:picksLookup,readResult:readPicks});
+ assert.ifError(repairedPicks.error);assert.equal(repairedPicks.calls,2);assert.deepEqual(repairedPicks.finished.at(-1).result.evidence_ids,['r0','r3']);
  const noRecommendation=await run([{answer:'没有找到相关讨论。',references:['r570']}],{lookup:{...lookup,interests:['管风琴']},readResult:readGroup});
  assert.ifError(noRecommendation.error);assert.doesNotMatch(noRecommendation.finished.at(-1).result.answer,/合成游戏模组/);
  const first=await run([finish],{budget:16384});assert.ifError(first.error);assert.equal(first.calls,1);

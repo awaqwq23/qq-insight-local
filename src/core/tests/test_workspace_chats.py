@@ -94,16 +94,21 @@ class WorkspaceChatsTest(unittest.TestCase):
 
     def test_citation_opens_only_verified_source_on_current_branch(self):
         agent=self.app.workspace_agent
-        with self.app.storage.connect() as conn:self.add_message(conn,'clickable','group-b','合成原话🌱',104400)
+        with self.app.storage.connect() as conn:
+            self.add_message(conn,'clickable','group-b','合成原话🌱',104400)
+            self.add_message(conn,'clickable-second','group-b','另一段原话',104401)
         turn=agent.begin('a','查看「group-b」1970-01-02的群聊，概括当天的讨论。')
         page=agent.tool(turn['run_id'],'a','read_context')
-        ref,d,time,_,text,_=page['messages'][0]
-        quote=page['days'][d]+' '+time+' · 合成人\n'+text
-        agent.finish(turn['run_id'],'a',{'answer':'🌟合成摘要\n\n'+quote,'evidence_ids':[ref]})
-        args={'session_id':turn['session_id'],'run_id':turn['run_id'],'reference':ref,'account_id':'a'}
+        refs=[];sections=[]
+        for ref,d,time,_,text,_ in page['messages']:
+            refs.append(ref)
+            sections.append('讨论理由\n\n'+page['days'][d]+' '+time+' · 合成人\n'+text)
+        self.assertEqual(len(refs),2)
+        agent.finish(turn['run_id'],'a',{'answer':'\n\n'.join(sections),'evidence_ids':refs})
+        args={'session_id':turn['session_id'],'run_id':turn['run_id'],'reference':refs[0],'account_id':'a'}
         item=agent.get_session(turn['session_id'],'a')['items'][0]
-        self.assertEqual([c['reference'] for c in item['citations']],[ref])
-        self.assertEqual(agent.citation_context(**args)['target_id'],'clickable')
+        targets={c['quote'].split('\n')[-1]:agent.citation_context(**{**args,'reference':c['reference']})['target_id'] for c in item['citations']}
+        self.assertEqual(targets,{'合成原话🌱':'clickable','另一段原话':'clickable-second'})
         with self.assertRaises(CoreError):agent.citation_context(**{**args,'account_id':'b'})
         with self.assertRaises(CoreError):agent.citation_context(**{**args,'reference':'r9999'})
         edited=agent.begin('a','新分支',session_id=turn['session_id'],edit_run_id=turn['run_id'])
@@ -112,7 +117,8 @@ class WorkspaceChatsTest(unittest.TestCase):
         with self.assertRaises(CoreError):agent.citation_context(**args)
         agent.select_branch(turn['session_id'],'a',turn['run_id'])
         with self.app.storage.connect() as conn:conn.execute("UPDATE messages SET text='来源已变化' WHERE id='clickable'")
-        self.assertEqual(agent.get_session(turn['session_id'],'a')['items'][0]['citations'],[])
+        remaining=agent.get_session(turn['session_id'],'a')['items'][0]['citations']
+        self.assertEqual([c['reference'] for c in remaining],[refs[1]])
         with self.assertRaises(CoreError):agent.citation_context(**args)
 
     def test_group_member_scope_is_applied_by_the_core(self):
