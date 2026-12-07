@@ -8,6 +8,7 @@ from .errors import CoreError
 from .ai import MESSAGE_COLUMNS,projection,encode,digest,now,integer
 from .ai_compression import pack
 from . import ai_context
+from .workspace_lookup import resolve_lookup
 from .student_roster import roster_target, student_roster
 from .private_reply_status import private_reply_status
 
@@ -353,15 +354,23 @@ class WorkspaceAgent:
             if re.search(r'不(?:要|含|包括|看|读|涉及|包含).{0,5}私聊|排除私聊|只(?:要|看|统计|分析)?群聊',question):private=False
             kinds=['group','c2c'] if private and '群' in question else ['c2c'] if private else ['group']
             if private and re.search(r'不(?:看|含|包括).{0,5}群聊|排除群聊|只(?:看|要|分析|统计)?私聊',question):kinds=['c2c']
-            if task_rows and followup_question(question) and not re.search(r'群|私聊|私信|一对一|单聊',question):
+            same_task=bool(re.fullmatch(r'(?:请)?(?:继续(?:吧|做)?|接着(?:做)?|全部|都要|所有的|今天所有的|今天全部|换(?:一)?种(?:表达|说法)|按原要求)[。！!？?\s]*',question.strip()) or re.match(r'^(?:请)?(?:把|将)(?:刚才|上述|上面|前面|这个问答|这些问答|这个(?=做成|导出|保存|整理成)|它)',question))
+            same_task=same_task and not re.search(r'换个话题|另一(?:件事|个问题)|新(?:话题|问题)|另外|顺便',question)
+            if chain and chain[-1]['status']!='needs_input' and task_rows and same_task and not re.search(r'群|私聊|私信|一对一|单聊',question):
                 kinds=json.loads(task_rows[-1]['context_json']).get('allowed_kinds',['group'])
-            # A bare pronoun and day refer only to the preceding turn on this branch.
-            refers_to_day=bool(re.fullmatch(r'(?:他|她|对方)(?:那天|当天)对我(?:是)?什么(?:感情|感觉)[？?。！! ]*',question.strip()))
-            anchor=json.loads(task_rows[-1]['context_json']).get('relationship_scope') if refers_to_day and task_rows else None
-            if anchor and (not conversation_id or anchor['conversation_id']==conversation_id):kinds=['c2c']
-            else:anchor=None
             if conversation_id:kinds=[self.service._conversation(conversation_id,account_id)['kind']]
+            local=datetime.now(timezone(timedelta(hours=8)))
+            prior=chain[-1] if chain else None
+            past=json.loads(prior['context_json']) if prior else {}
+            last=past.get('lookup') if prior and prior['status']=='completed' else None
+            if not last and prior and prior['status']=='completed' and past.get('relationship_scope'):
+                old=past['relationship_scope']
+                last={'id':old['conversation_id'],'day':old['day'],'kind':'c2c','mode':'relationship'}
+            pending=past.get('pending_lookup') if prior and prior['status']=='needs_input' else None
+            lookup=resolve_lookup(conn,account_id,question,kinds,conversation_id,last,pending,local) if card_target is None and not files else {}
+            if lookup.get('id'):kinds=[lookup['kind']]
             allowed=[r for r in previous if set(json.loads(r['context_json']).get('allowed_kinds',['group','c2c'])).issubset(kinds)]
+            if lookup:allowed=[]
             task=task_context(question,[r for r in task_rows if set(json.loads(r['context_json']).get('allowed_kinds',['group','c2c'])).issubset(kinds)])
             history=[];size=0
             for row in reversed(allowed) if card_target is None else ():
@@ -380,19 +389,24 @@ class WorkspaceAgent:
             profile_task=bool(re.search(r'画像|人设|身份|说话方式|说话风格|表达习惯',question) and re.search(r'分析|完善|归纳|提炼|总结|根据',question) and not re.search(r'虚构|小说|创作|更正|纠正|记住我的|设置我的',question))
             goal=re.search(r'([一二两三四五六七八九十]|[0-9]{1,2})\s*(?:个|张|份)',question) if re.search(r'表情|图片',question) and re.search(r'下载|保存|帮我存',question) else None
             image_target=(int(goal[1]) if goal[1].isdigit() else '一二三四五六七八九十'.find(goal[1])+1 if goal[1]!='两' else 2) if goal else 0
-            local=datetime.now(timezone(timedelta(hours=8)));source_scope=None;requested=requested_day(task,local)
+            source_scope=None;requested=lookup.get('day') or requested_day(task,local)
             if task['all_private'] and requested and task['markdown'] and not conversation_id and 'c2c' in kinds:
                 start=requested['start'];end=requested['end']
                 counts=conn.execute("SELECT count(*) messages,count(DISTINCT conversation_id) conversations FROM messages WHERE account_id=? AND platform='qq' AND sent_at>=? AND sent_at<? AND conversation_id IN (SELECT id FROM conversations WHERE account_id=? AND kind='c2c')",(account_id,start,end,account_id)).fetchone()
                 source_scope={'kind':'c2c','start':start,'end':end,'messages':counts['messages'],'conversations':counts['conversations'],'notice':'只需批量检索指定日期活跃的私聊记录，无需逐个打开全部历史联系人。'}
             run_id=uuid.uuid4().hex;stamp=now();context={'refs':{},'hashes':{},'inspected':{},'allowed_kinds':kinds,'conversation_id':conversation_id,'profile_task':profile_task,'image_target':image_target,'task':task,'source_scope':source_scope}
-            if anchor:requested=anchor['day']
-            fixed=anchor['conversation_id'] if anchor else conversation_id
-            needs_day=refers_to_day and not anchor
+            needs_day=bool(lookup.get('clarification'))
+            fixed=lookup.get('id') or conversation_id
             focused=focused_chat_read(conn,account_id,question,kinds,fixed,requested,local) if card_target is None and not files and not task['markdown'] and not needs_day else None
-            if refers_to_day and not focused:needs_day=True
-            if focused and focused['relationship_day']:
-                context['relationship_scope']={'conversation_id':focused['conversation_id'],'day':requested}
+            if lookup.get('id'):
+                if lookup['mode']=='summary' and not focused:
+                    lookup={}
+                else:context['lookup']=lookup
+                if lookup.get('mode') in ('style','relationship') and lookup['kind']=='c2c' and requested:
+                    start,end=requested['start'],requested['end']
+                    count=conn.execute("SELECT count(*) FROM messages WHERE account_id=? AND platform='qq' AND conversation_id=? AND sent_at>=? AND sent_at<?",(account_id,fixed,start,end)).fetchone()[0]
+                    focused={'conversation_id':fixed,'title':lookup['title'],'start':start,'end':end,'count':count,'relationship_day':True}
+            if needs_day:context['pending_lookup']=lookup['pending']
             if focused and focused['count']==0:context['profile_empty_scope']=True
             if card_target is not None:context['student_card_target']=card_target
             conn.execute('INSERT INTO workspace_runs VALUES(?,?,?,?,?,?,?,?,?,?)',(run_id,account_id,question.strip(),'running','[]',encode(context),'{}',stamp,stamp,''))
@@ -401,9 +415,11 @@ class WorkspaceAgent:
             conn.execute('UPDATE workspace_sessions SET head_id=?,title=?,updated_at=? WHERE id=?',(run_id,question.strip()[:60] if session['title']=='新对话' and not parent else session['title'],stamp,session_id))
         if card_target is not None:
             return {'run_id':run_id,'session_id':session_id,'student_card_query':True}
+        if needs_day:
+            return {'run_id':run_id,'session_id':session_id,'clarification':lookup['clarification'],'needs_relationship_day':True,'focused_read':None,'allowed_kinds':kinds}
         with self.storage.connect() as conn:
-            memory=self.service.chat_memory.prompt_context(conn,account_id,focused['conversation_id'] if focused else conversation_id,kinds,question)
-        return {'task':task,'focused_read':focused,'needs_relationship_day':needs_day,'source_scope':source_scope,'image_target':image_target,'attachments':files,'memory_context':memory,'conversation_id':conversation_id,'run_id':run_id,'session_id':session_id,'now':local.isoformat(timespec='minutes'),'allowed_kinds':kinds,'time_boundaries':{'requested':requested,'now':int(local.timestamp()),'today_start':int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()),'last_7_days_start':int(local.timestamp())-7*86400},'tools':TOOLS,'previous_turns':history,
+            memory=self.service.chat_memory.prompt_context(conn,account_id,lookup.get('id') or (focused['conversation_id'] if focused else conversation_id),kinds,question)
+        return {'task':task,'lookup':lookup,'focused_read':focused,'needs_relationship_day':needs_day,'source_scope':source_scope,'image_target':image_target,'attachments':files,'memory_context':memory,'conversation_id':conversation_id,'run_id':run_id,'session_id':session_id,'now':local.isoformat(timespec='minutes'),'allowed_kinds':kinds,'time_boundaries':{'requested':requested,'now':int(local.timestamp()),'today_start':int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()),'last_7_days_start':int(local.timestamp())-7*86400},'tools':TOOLS,'previous_turns':history,
                 'context_notice':{'saved_turns':len(previous),'provided_turns':len(history),'scope_filtered':len(previous)-len(allowed),'older_turns':len(allowed)-len(history),'history_tool':'chat_history；只含当前对话当前分支，旧r编号不适用于本轮'}}
 
     def student_cards(self,run_id,account_id):
@@ -499,7 +515,18 @@ class WorkspaceAgent:
         if not isinstance(args,dict):raise CoreError('INVALID_PARAMS','工具参数须为对象。')
         with self.storage.connect() as conn:
             run=self._run(conn,run_id,account_id,True);context=json.loads(run['context_json'])
+            if context.get('pending_lookup'):raise CoreError('SCOPE_NOT_ALLOWED','等待用户明确查询范围。')
             if len(json.loads(run['events_json']))>=100:raise CoreError('AGENT_STEP_LIMIT','本次工具步骤达到上限。')
+            target=context.get('lookup',{})
+            if target and name in ('read_context','search_messages','statistics'):
+                if args.get('conversation_ids',[target['id']])!=[target['id']]:
+                    raise CoreError('SCOPE_NOT_ALLOWED','请在本轮已选会话内查询。')
+                args={**args,'conversation_ids':[target['id']]}
+                day=target.get('day')
+                if day:
+                    args.update(start=max(args.get('start',day['start']),day['start']),end=min(args.get('end',day['end']),day['end']))
+            elif target and not (target['mode']=='export' and name=='export_messages'):
+                raise CoreError('SCOPE_NOT_ALLOWED','本轮查询只可读取指定会话的原记录和统计。')
             if name=='chat_history':result=self._chat_history(conn,run,args,context)
             elif name=='private_reply_status':result=private_reply_status(conn,self.service,account_id,context,args)
             elif name=='attachments':
@@ -835,7 +862,8 @@ class WorkspaceAgent:
         if not isinstance(result,dict) or not isinstance(result.get('answer',''),str) or len(result.get('answer',''))>100000:raise CoreError('AI_OUTPUT_INVALID','Agent结果格式无效。')
         with self.storage.connect() as conn:
             run=self._run(conn,run_id,account_id,True);context=json.loads(run['context_json'])
-            if not error and not cancelled:
+            pending=context.get('pending_lookup')
+            if not error and not cancelled and not pending:
                 task=context.get('task',{});scope=context.get('source_scope')
                 if context.get('image_target') and len(context.get('saved_images',{}))<context['image_target']:
                     raise CoreError('AGENT_TASK_INCOMPLETE',f"目标保存 {context['image_target']} 张，实际保存 {len(context.get('saved_images',{}))} 张。请从已识图且符合要求的候选调用save_image，不能把识图当作保存；不合适时继续images分页。",{'image_target':context['image_target'],'saved':len(context.get('saved_images',{})),'inspected':list(context.get('inspected',{}))[:30]})
@@ -879,7 +907,7 @@ class WorkspaceAgent:
                     own=conn.execute('SELECT kind FROM conversations WHERE id=?',(group,)).fetchone();setting=conn.execute('SELECT settings_json FROM ai_group_settings WHERE conversation_id=?',(group,)).fetchone()
                     if not own or own[0] not in ('group','c2c') or not self.service.chat_memory.enabled(conn,group):continue
                     self.service.ai._save_memory(conn,group,'group:workspace-tools','group','group','workspace',{'title':'会话工具任务记忆','body':'已按用户请求执行 '+activity['tool']+'；此项仅记录统计或文件任务，不据此判断会话氛围。','last_request':run['question'],'range':activity,'evidence_ids':[]},run_id,stamp)
-            status='cancelled' if cancelled else 'failed' if error else 'completed'
+            status='cancelled' if cancelled else 'failed' if error else 'needs_input' if pending else 'completed'
             conn.execute('UPDATE workspace_runs SET status=?,answer_json=?,error=?,updated_at=? WHERE id=?',(status,encode(result),str(error)[:500],now(),run_id))
             link=conn.execute('SELECT session_id FROM workspace_turns WHERE run_id=?',(run_id,)).fetchone()
             if link:conn.execute('UPDATE workspace_sessions SET updated_at=? WHERE id=?',(now(),link[0]))

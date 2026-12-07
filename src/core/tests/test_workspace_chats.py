@@ -11,6 +11,12 @@ class WorkspaceChatsTest(unittest.TestCase):
         agent=self.app.workspace_agent
         first=agent.begin('a','查看2026-11-12我和「private」的私聊，分析可能的感受。')
         agent.finish(first['run_id'],'a',{'answer':'合成回复'})
+        # A conversation saved by 0.18.16 only has the relationship_scope field.
+        with self.app.storage.connect() as conn:
+            row=conn.execute('SELECT context_json FROM workspace_runs WHERE id=?',(first['run_id'],)).fetchone()
+            context=json.loads(row[0]);scope=context.pop('lookup')
+            context['relationship_scope']={'conversation_id':scope['id'],'day':scope['day']}
+            conn.execute('UPDATE workspace_runs SET context_json=? WHERE id=?',(json.dumps(context),first['run_id']))
         follow=agent.begin('a','他那天对我是什么感情',session_id=first['session_id'])
         self.assertEqual(follow['focused_read'],first['focused_read'])
         self.assertTrue(follow['focused_read']['relationship_day'])
@@ -19,6 +25,31 @@ class WorkspaceChatsTest(unittest.TestCase):
         self.assertTrue(edited['needs_relationship_day'])
         self.assertIsNone(edited['focused_read'])
         self.assertEqual(edited['allowed_kinds'],['group'])
+
+    def test_lookup_filters_large_day_in_sql_and_limits_references(self):
+        agent=self.app.workspace_agent
+        with self.app.storage.connect() as conn:
+            for i in range(3000):
+                self.add_message(conn,f'bulk-{i}','group-b','考试安排，准备材料' if i==2410 else '课间闲聊',104400+i)
+            conn.execute("INSERT INTO conversations(id,kind,title,platform,account_id) VALUES('short','group','group','qq','a')")
+        longer=agent.begin('a','查一下群聊group-b在1970-01-02的聊天消息，一共有多少条？')
+        self.assertEqual(longer['lookup']['id'],'group-b')
+        agent.finish(longer['run_id'],'a',{'answer':'合成条数'})
+        begin=agent.begin('a','查「group-b」1970-01-02所有含“考试安排”的消息原文和时间。')
+        self.assertEqual(begin['lookup']['literal'],'考试安排')
+        page=agent.tool(begin['run_id'],'a','search_messages',{'queries':['考试安排'],'prefer_cache':False})
+        self.assertEqual(page['selected_messages'],1)
+        self.assertFalse(page['has_more'])
+        with self.assertRaises(CoreError):agent.tool(begin['run_id'],'a','search_messages',{'conversation_ids':['group-a']})
+        agent.finish(begin['run_id'],'a',{'answer':'已核对考试安排。'})
+        literal=agent.begin('a','同群同日，有没有提过“group-a”？请给准确条数。',session_id=begin['session_id'])
+        self.assertEqual((literal['lookup']['id'],literal['lookup']['literal']),('group-b','group-a'))
+        agent.finish(literal['run_id'],'a',{'answer':'合成统计'})
+        archive=self.root/'scoped.db';self.app.export_archive(str(archive))
+        restored=fixtures.AssistantService(self.root/'scoped-restored');restored.manual_import(str(archive),'app_db')
+        next_turn=restored.workspace_agent.begin('a','同群同日最后一条消息是几点？',session_id=begin['session_id'])
+        self.assertEqual(next_turn['lookup']['id'],'group-b')
+        self.assertEqual(next_turn['lookup']['day'],begin['lookup']['day'])
 
     def test_recent_chats_combines_scopes_archives_and_latest_turn(self):
         agent=self.app.workspace_agent

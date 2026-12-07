@@ -235,6 +235,48 @@ async function main(){
   const firstUsage=await rpc('ai.usage.list',{job_id:firstReply.run_id,account_id:'synthetic'});
   const secondUsage=await rpc('ai.usage.list',{job_id:secondReply.run_id,account_id:'synthetic'});
   assert.equal([...firstUsage.items,...secondUsage.items].reduce((sum,call)=>sum+call.output_tokens,0),24000,'a dialogue can legitimately exceed 16384 cumulative output tokens');
+  {
+   let modelCalls=0;
+   const scoped=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async ({request})=>{
+    modelCalls++;
+    const material=JSON.parse(request.user);
+    if(material.records){
+     assert.ok(material.records.every(row=>['刚才接口清单截止改为周一中午，不是周日。','请资料整理人负责周日晚18:00前整理测试报告。','先确认范围，再整理。周日18:00前我提交接口清单。'].includes(row[4])));
+     return {result:'作业线索核对。',usage:{input_tokens:50,output_tokens:8}};
+    }
+    return {result:JSON.stringify({facts:'双方有交流',interpretation:'语气平和',uncertainty:'无法确定感情',references:material.pages.flat().slice(0,2).map(row=>row[0])}),usage:{input_tokens:50,output_tokens:10}};
+   }});
+   const ask=(question,session_id='')=>scoped.run({account_id:'synthetic',question,session_id});
+   const unclear=await ask('他那天对我是什么态度？');
+   assert.equal(unclear.status,'needs_input');assert.equal(modelCalls,0);
+   const privateDay=await ask('合成小林，今天。',unclear.session_id);
+   assert.equal(privateDay.status,'completed');assert.match(privateDay.answer,/没事呀/);
+   assert.equal(modelCalls,1);
+   const moved=await ask('还是这个人，改看 2010-01-02。对方当天的态度怎么样？',unclear.session_id);
+   assert.match(moved.answer,/没有已导入/);assert.equal(modelCalls,1);
+   const group=await ask('那个群交报告的截止时间呢？',unclear.session_id);
+   assert.equal(group.status,'needs_input');assert.match(group.answer,/群/);
+   const answer=await ask('合成工作项目群，今天',unclear.session_id);
+   assert.equal(answer.status,'completed');assert.equal(modelCalls,2);
+   const count=await ask('同一个群同一天一共多少条聊天消息？',unclear.session_id);
+   assert.match(count.answer,/共有 5 条/);
+   const rare=await ask('同群同日，有没有提过“罕见词”？请给准确条数。',unclear.session_id);
+   assert.match(rare.answer,/共 0 条/);
+   const changed=await ask('换成「合成兴趣群」，查今天含“好呀”二字的全部原文和时间。',unclear.session_id);
+   assert.match(changed.answer,/共 1 条/);assert.match(changed.answer,/哈哈，好呀/);assert.doesNotMatch(changed.answer,/清单/);
+   const latest=await ask('同群同日，最后一条消息是几点？',unclear.session_id);
+   assert.match(latest.answer,/最后一条消息时间/);assert.equal(modelCalls,2);
+   const lastOwn=await ask('今天我和「合成小林」的私聊，我最后发消息是几点几分？之后对方还发过消息吗？');
+   assert.match(lastOwn.answer,/此后未见对方再发/);
+   const exported=await ask('把刚才这个人当天的私聊按时间顺序原封不动导出为 Markdown 文件。',lastOwn.session_id);
+   assert.equal(exported.artifacts.length,1);assert.equal(modelCalls,2);
+   const style=await ask('只看我和「合成小林」今天的私聊，说话方式是什么样的？结合原话。');
+   assert.match(style.answer,/表达习惯/);assert.match(style.answer,/没事呀/);assert.equal(modelCalls,3);
+   const exam=await ask('查「合成工作项目群」最近七天的考试通知，最多举两条原话。');
+   assert.match(exam.answer,/列出 0 条/);assert.equal(modelCalls,3);
+   const verbatim=await ask('查「合成工作项目群」今天含“截止”的消息，只要条数、原文和时分。');
+   assert.match(verbatim.answer,/共 1 条/);assert.match(verbatim.answer,/改为周一中午/);assert.equal(modelCalls,3);
+  }
   console.log('Workspace agent passed: real core tools for Markdown, ordered XLSX, group+private style, group memory, event summary, pixel inspection/favorite, account boundary, ledger, errors and cancellation; synthetic model only.');
  }finally{core.stdin.end();await new Promise(resolve=>core.on('exit',resolve));assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir())+path.sep));fs.rmSync(dir,{recursive:true,force:true});}
 }
