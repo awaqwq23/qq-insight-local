@@ -362,7 +362,7 @@ class WorkspaceAgent:
             local=datetime.now(timezone(timedelta(hours=8)))
             prior=chain[-1] if chain else None
             past=json.loads(prior['context_json']) if prior else {}
-            last=past.get('lookup') if prior and prior['status']=='completed' else None
+            last=past.get('lookup') if prior and (prior['status']=='completed' or prior['status'] in ('failed','partial') and past.get('read_ids')) else None
             if not last and prior and prior['status']=='completed' and past.get('relationship_scope'):
                 old=past['relationship_scope']
                 last={'id':old['conversation_id'],'day':old['day'],'kind':'c2c','mode':'relationship'}
@@ -907,7 +907,7 @@ class WorkspaceAgent:
                     own=conn.execute('SELECT kind FROM conversations WHERE id=?',(group,)).fetchone();setting=conn.execute('SELECT settings_json FROM ai_group_settings WHERE conversation_id=?',(group,)).fetchone()
                     if not own or own[0] not in ('group','c2c') or not self.service.chat_memory.enabled(conn,group):continue
                     self.service.ai._save_memory(conn,group,'group:workspace-tools','group','group','workspace',{'title':'会话工具任务记忆','body':'已按用户请求执行 '+activity['tool']+'；此项仅记录统计或文件任务，不据此判断会话氛围。','last_request':run['question'],'range':activity,'evidence_ids':[]},run_id,stamp)
-            status='cancelled' if cancelled else 'failed' if error else 'needs_input' if pending else 'completed'
+            status='cancelled' if cancelled else 'failed' if error else 'needs_input' if pending else 'partial' if context.get('lookup',{}).get('mode') in ('style','relationship') and result.get('partial_analysis') is True else 'completed'
             conn.execute('UPDATE workspace_runs SET status=?,answer_json=?,error=?,updated_at=? WHERE id=?',(status,encode(result),str(error)[:500],now(),run_id))
             link=conn.execute('SELECT session_id FROM workspace_turns WHERE run_id=?',(run_id,)).fetchone()
             if link:conn.execute('UPDATE workspace_sessions SET updated_at=? WHERE id=?',(now(),link[0]))

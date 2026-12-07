@@ -182,10 +182,32 @@ function createWorkspaceAgent({rpc,settings,progress=()=>{},generateImpl=generat
       const prefix=used<focus.count?'本次分析使用所选范围 '+focus.count+' 条记录中的 '+used+' 条。\n\n':'';
       let answer={answer:response.result.trim()};
       if(day){
-       try{answer=renderRelationship(response.result,material.pages.flat(),lookup?.mode==='style');}
+       const rows=material.pages.flat(),style=lookup?.mode==='style';
+       const render=result=>renderRelationship(result,rows,style,parseOperation);
+       let partial;
+       try{
+        answer=render(response.result);
+        if(answer.partial_analysis){partial=answer;throw Error('缺少可采用的分析段落');}
+       }
        catch(error){
         await rpc('workspace.output.rejected',{...scope,attempt:response.attempt,message:error.message});
-        throw error;
+        const correction='\n上一份返回无法采用。'+error.message+'请只返回一个 JSON 对象，使用 facts、interpretation、uncertainty 三个简短字符串及 references 字符串数组。分析用自己的话，每个引用编号从本次材料逐字选择。';
+        const additional=Buffer.byteLength(correction),repairInput=incoming+additional;
+        const repairOutput=Math.min(output,model.limits.context_tokens-repairInput,model.limits.tpm_tokens?Math.floor(model.limits.tpm_tokens*.8)-repairInput:output);
+        if(controller.signal.aborted)throw Object.assign(Error('已取消本轮回答'),{code:'AI_CANCELLED'});
+        if(repairOutput<512||repairInput>inputCap){
+         if(partial)return await rpc('workspace.finish',{...scope,result:partial});
+         throw error;
+        }
+        emit('正在按原会话和日期校正回答格式…');
+        await waitForTokens(profile,repairInput+repairOutput,controller.signal,emit);
+        const repaired=await meteredCall({rpc,profile,apiKey,kind:'agent',job_id:job.id,estimatedInputTokens:repairInput,signal:controller.signal,generateImpl,request:{system:system+correction,user,max_tokens:repairOutput,json_mode:true}});
+        try{answer=render(repaired.result);}
+        catch(second){
+         await rpc('workspace.output.rejected',{...scope,attempt:repaired.attempt,message:second.message});
+         if(!partial)throw second;
+         answer=partial;
+        }
        }
       }
       return await rpc('workspace.finish',{...scope,result:{...answer,answer:prefix+answer.answer}});

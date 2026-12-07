@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 GROUP_REF = re.compile(r'那个群|这个群|该群|同群|同(?:一(?:个)?|个)群|上个群|刚才的群')
 PERSON_REF = re.compile(r'(?<!其)[他她](?!们|人)|对方|这个人|那个人|同一(?:个)?人')
-DAY_REF = re.compile(r'那天|当天|那一天|这天|同一天|同日')
+DAY_REF = re.compile(r'那天|当天|那一天|这一天|这天|同一天|同日')
 SWITCH = re.compile(r'^(?:那[么就]?|请)?(?:换(?:成|到|为|看|查)?|改(?:看|查|成|为)|再(?:看|查)|只(?:看|查)|同样查)')
 COURSE = re.compile(r'作业|课程任务|实验|报告|提交物|截止|更正|延期|提交要求|交什么')
 QUOTES = re.compile(r'原话|原文|逐字|说了什么|哪几条|哪一句|最后一[句条]')
@@ -26,7 +26,7 @@ def day_range(text, now):
     if len(dates) > 2 or (len(dates) == 2 and not re.search(r'至|到|[~～—–]|\d\s*-\s*\d{4}-',text)):
         return None
     if not dates:
-        span=re.search(r'(?:最近|过去|近|这)([一二两三四五六七八九十]|\d{1,2})天|(?:最近|近|过去)一周',text)
+        span=re.search(r'(?:最近|过去|近|这(?!一天))([一二两三四五六七八九十]|\d{1,2})天|(?:最近|近|过去)一周',text)
         if span:
             length=small_number(span[1]) if span[1] else 7
             if length:

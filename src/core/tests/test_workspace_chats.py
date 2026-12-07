@@ -47,7 +47,7 @@ class WorkspaceChatsTest(unittest.TestCase):
         agent.finish(literal['run_id'],'a',{'answer':'合成统计'})
         archive=self.root/'scoped.db';self.app.export_archive(str(archive))
         restored=fixtures.AssistantService(self.root/'scoped-restored');restored.manual_import(str(archive),'app_db')
-        next_turn=restored.workspace_agent.begin('a','同群同日最后一条消息是几点？',session_id=begin['session_id'])
+        next_turn=restored.workspace_agent.begin('a','还是这个群这一天，最后一条消息是几点几分？',session_id=begin['session_id'])
         self.assertEqual(next_turn['lookup']['id'],'group-b')
         self.assertEqual(next_turn['lookup']['day'],begin['lookup']['day'])
 
