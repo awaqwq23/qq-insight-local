@@ -5,15 +5,15 @@ const profile={id:'synthetic-capacity',model:'synthetic',provider:'openai-compat
 const store={data:{activeAccountId:'synthetic',activeModelProfileId:profile.id,modelProfiles:[profile]},getModelApiKey:()=> 'synthetic'};
 // Simulated provider tokenizer counts two UTF-8 bytes per token.
 const promptTokens=request=>Math.ceil(Buffer.byteLength(request.system+request.user)/2);
-async function run(responses,{padding=0,budget=8192,readResult,finishError,focused,upstreamError}={}){
+async function run(responses,{padding=0,budget=8192,readResult,finishError,focused,upstreamError,lookup}={}){
  let calls=0;const rejected=[],requests=[],finished=[];
  const agent=createWorkspaceAgent({settings:()=>store,rpc:async(method,p)=>{
-  if(method==='workspace.begin')return {focused_read:focused,run_id:'synthetic-run',session_id:'synthetic-chat',tools,allowed_kinds:['c2c'],previous_turns:[],memory_context:{},context_notice:{},task:{request:'今天我有哪些私聊没回复，有什么重要的事？'}};
+  if(method==='workspace.begin')return {lookup,focused_read:focused,run_id:'synthetic-run',session_id:'synthetic-chat',tools,allowed_kinds:['c2c'],previous_turns:[],memory_context:{},context_notice:{},task:{request:'今天我有哪些私聊没回复，有什么重要的事？'}};
   if(method==='ai.budget.get')return {output_tokens:budget};
   if(method==='ai.call.reserve')return {attempt:'synthetic-attempt'};
   if(method==='ai.call.settle')return {};
   if(method==='workspace.output.rejected'){rejected.push(p);return {};}
-  if(method==='workspace.tool'&&readResult)return readResult;
+  if(method==='workspace.tool'&&readResult)return typeof readResult==='function'?readResult(p):readResult;
   if(method==='workspace.tool')return {items:[{id:'synthetic',description:'合成材料'.repeat(padding)}],has_more:false};
   if(method==='workspace.finish'){finished.push(p);if(!p.error&&finishError)throw finishError;return {status:p.error?'failed':'completed'};}
   throw new Error('Unexpected synthetic RPC: '+method);
@@ -43,6 +43,22 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
  assert.ifError(repaired.error);assert.equal(repaired.calls,2);assert.equal(repaired.rejected.length,1);
  const refused=await run([],{focused:dated,readResult:evidence,upstreamError:Object.assign(Error('提供方未完整返回'),{code:'MODEL_INCOMPLETE'})});
  assert.equal(refused.error.code,'MODEL_INCOMPLETE');assert.equal(refused.rejected.length,0);
+ const lookup={id:'g',kind:'group',title:'合成作业群',mode:'discussion',day:{date:'2026-01-01',start:1,end:86401},request:'全天有哪些值得回看的讨论？'};
+ const groupRows=Array.from({length:571},(_,i)=>['r'+i,'d0','12:00','p0',i===570?'合成游戏模组':'哦',{}]);
+ const readGroup=({name,arguments:args})=>{
+  assert.deepEqual(args.conversation_ids,['g']);
+  if(name==='statistics')return {totals:{messages:groupRows.length}};
+  assert.equal(name,'read_context');
+  const rows=args.queries?[]:groupRows;
+  const end=Math.min(rows.length,args.offset+args.limit);
+  return {days:{d0:'2026-01-01'},people:{p0:{name:'合成人',qq:'synthetic-id'}},messages:rows.slice(args.offset,end),has_more:end<rows.length,next_offset:end};
+ };
+ const recommendation={answer:'最后的讨论提到了扩展游戏玩法。',references:['r570']};
+ const group=await run([recommendation],{lookup:{...lookup,interests:['给原版游戏加新内容']},readResult:readGroup});
+ assert.ifError(group.error);assert.equal(group.calls,1);
+ assert.match(group.finished.at(-1).result.answer,/群消息 571 条/);
+ assert.match(group.finished.at(-1).result.answer,/12:00 · 合成人\s+合成游戏模组/);
+ assert.equal(JSON.parse(group.requests[0].user).records[0][4].repeat,570);
  const first=await run([finish],{budget:16384});assert.ifError(first.error);assert.equal(first.calls,1);
  const multi=await run([tool,finish],{padding:900});assert.ifError(multi.error);assert.equal(multi.calls,2);
  for(const request of [...first.requests,...multi.requests])assert.ok(promptTokens(request)+request.max_tokens+1024<=32768,'full request fits actual context');

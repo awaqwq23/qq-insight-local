@@ -51,6 +51,41 @@ class WorkspaceChatsTest(unittest.TestCase):
         self.assertEqual(next_turn['lookup']['id'],'group-b')
         self.assertEqual(next_turn['lookup']['day'],begin['lookup']['day'])
 
+    def test_group_discussion_preserves_scope_and_separates_names_from_tasks(self):
+        agent=self.app.workspace_agent
+        with self.app.storage.connect() as conn:
+            conn.execute("UPDATE conversations SET title='周末作业小组' WHERE id='group-b'")
+            self.add_message(conn,'group-story','group-b','周末去打球',104400)
+        first=agent.begin('a','只看「周末作业小组」1970-01-02。概括群里聊了什么，学习和闲聊都考虑进去。')
+        self.assertEqual(first['lookup']['mode'],'discussion')
+        agent.tool(first['run_id'],'a','read_context',{})
+        agent.finish(first['run_id'],'a',{'answer':'合成总结'})
+        with self.app.storage.connect() as conn:
+            conn.execute("UPDATE workspace_runs SET context_json=json_remove(context_json,'$.lookup') WHERE id=?",(first['run_id'],))
+        for q in ('还是这个群这一天，评价当天的相处氛围，给一两句原话。','还是这个群这一天，我对游戏和音乐感兴趣，推荐值得回看的讨论。'):
+            turn=agent.begin('a',q,session_id=first['session_id'])
+            self.assertEqual((turn['lookup']['id'],turn['lookup']['day'],turn['lookup']['mode']),('group-b',first['lookup']['day'],'discussion'))
+            agent.finish(turn['run_id'],'a',{'answer':'合成分析'})
+        unclear=agent.begin('a','这个群这一天，给我几条原文。',session_id=first['session_id'])
+        self.assertTrue(unclear['needs_relationship_day'])
+        agent.finish(unclear['run_id'],'a',{'answer':'待补充'})
+        replacement=agent.begin('a','还是这个群这一天。总结全天主要话题，哪些值得回看，最好带时间。',session_id=first['session_id'])
+        self.assertEqual((replacement['lookup']['id'],replacement['lookup']['mode'],replacement['lookup']['literal']),('group-b','discussion',''))
+
+    def test_group_member_scope_is_applied_by_the_core(self):
+        agent=self.app.workspace_agent
+        with self.app.storage.connect() as conn:
+            self.add_message(conn,'one-speaker','group-b','一起打球',104400)
+            self.add_message(conn,'another-speaker','group-b','其他合成消息',104401)
+            conn.execute("UPDATE messages SET sender_key='else',sender_qq='200002',sender_name='另一人' WHERE id='another-speaker'")
+        turn=agent.begin('a','分析「group-b」1970-01-02群成员「合成人」的性格。给一句原话。')
+        lookup=turn['lookup'];self.assertEqual((lookup['mode'],lookup['sender']),('discussion','100001'))
+        self.assertEqual(agent.tool(turn['run_id'],'a','statistics')['totals']['messages'],1)
+        with self.assertRaises(CoreError):agent.tool(turn['run_id'],'a','read_context',{'sender':'200002'})
+        page=agent.tool(turn['run_id'],'a','read_context')
+        self.assertEqual([r[4] for r in page['messages']],['一起打球'])
+        agent.finish(turn['run_id'],'a',{'answer':'合成观察','evidence_ids':[page['messages'][0][0]]})
+
     def test_recent_chats_combines_scopes_archives_and_latest_turn(self):
         agent=self.app.workspace_agent
         for cid in ('','group-a','private'):

@@ -1,6 +1,6 @@
 {
   "application": "QQ Insight",
-  "version": "0.18.18-rel",
+  "version": "0.18.19-rel",
   "node_packages_scope": "package-lock build tree; not all are redistributed runtime components",
   "node_packages": [
     {

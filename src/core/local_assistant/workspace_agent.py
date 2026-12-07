@@ -8,7 +8,7 @@ from .errors import CoreError
 from .ai import MESSAGE_COLUMNS,projection,encode,digest,now,integer
 from .ai_compression import pack
 from . import ai_context
-from .workspace_lookup import resolve_lookup
+from .workspace_lookup import day_range, resolve_lookup
 from .student_roster import roster_target, student_roster
 from .private_reply_status import private_reply_status
 
@@ -366,6 +366,19 @@ class WorkspaceAgent:
             if not last and prior and prior['status']=='completed' and past.get('relationship_scope'):
                 old=past['relationship_scope']
                 last={'id':old['conversation_id'],'day':old['day'],'kind':'c2c','mode':'relationship'}
+            if not last and prior and prior['status']=='completed' and past.get('read_ids') and past.get('allowed_kinds')==['group']:
+                # A pre-0.18.19 generic answer may have read one explicitly named group-day.
+                # Recover it only when every saved source actually belongs to that same scope.
+                prior_clock=datetime.fromisoformat(prior['created_at']).astimezone(local.tzinfo)
+                saved_day=day_range(prior['question'],prior_clock)
+                if saved_day:
+                    recovered=resolve_lookup(conn,account_id,prior['question'],['group'],conversation_id,None,None,prior_clock)
+                    if recovered.get('mode')=='discussion' and recovered.get('id'):
+                        read_ids=past['read_ids']
+                        count=conn.execute("""SELECT count(*) FROM messages WHERE account_id=? AND platform='qq' AND conversation_id=?
+                            AND sent_at>=? AND sent_at<? AND id IN (SELECT value FROM json_each(?))""",
+                            (account_id,recovered['id'],saved_day['start'],saved_day['end'],encode(read_ids))).fetchone()[0]
+                        if count==len(read_ids):last={**recovered,'day':saved_day}
             pending=past.get('pending_lookup') if prior and prior['status']=='needs_input' else None
             lookup=resolve_lookup(conn,account_id,question,kinds,conversation_id,last,pending,local) if card_target is None and not files else {}
             if lookup.get('id'):kinds=[lookup['kind']]
@@ -407,6 +420,7 @@ class WorkspaceAgent:
                     count=conn.execute("SELECT count(*) FROM messages WHERE account_id=? AND platform='qq' AND conversation_id=? AND sent_at>=? AND sent_at<?",(account_id,fixed,start,end)).fetchone()[0]
                     focused={'conversation_id':fixed,'title':lookup['title'],'start':start,'end':end,'count':count,'relationship_day':True}
             if needs_day:context['pending_lookup']=lookup['pending']
+            if lookup.get('mode')=='discussion':context['profile_task']=False
             if focused and focused['count']==0:context['profile_empty_scope']=True
             if card_target is not None:context['student_card_target']=card_target
             conn.execute('INSERT INTO workspace_runs VALUES(?,?,?,?,?,?,?,?,?,?)',(run_id,account_id,question.strip(),'running','[]',encode(context),'{}',stamp,stamp,''))
@@ -522,6 +536,9 @@ class WorkspaceAgent:
                 if args.get('conversation_ids',[target['id']])!=[target['id']]:
                     raise CoreError('SCOPE_NOT_ALLOWED','请在本轮已选会话内查询。')
                 args={**args,'conversation_ids':[target['id']]}
+                if target.get('sender'):
+                    if args.get('sender',target['sender'])!=target['sender']:raise CoreError('SCOPE_NOT_ALLOWED','本轮只可读取指定群成员的发言。')
+                    args['sender']=target['sender']
                 day=target.get('day')
                 if day:
                     args.update(start=max(args.get('start',day['start']),day['start']),end=min(args.get('end',day['end']),day['end']))
@@ -879,10 +896,17 @@ class WorkspaceAgent:
                 evidence=self._validate_refs(context,result.get('evidence_ids',automatic),account_id)
                 if context['hashes'] and not evidence:raise CoreError('AI_EVIDENCE_INVALID','最终分析须附已读取的来源编号。',{'available_references':list(context['refs'])[:80]})
                 selected=[]
-                for key,expected in context['hashes'].items():
-                    message=self._source(key,account_id,context.get('allowed_kinds',['group']))
-                    if message['content_hash']!=expected:raise CoreError('AI_SOURCE_CHANGED','任务期间来源消息变化，不能保存最终分析。')
-                    selected.append(message)
+                if context['hashes']:
+                    columns=','.join('m.'+key for key in MESSAGE_COLUMNS.split(','))
+                    rows=conn.execute(f"""SELECT {columns},c.kind scope_kind FROM json_each(?) k
+                        JOIN messages m ON m.id=k.key JOIN conversations c ON c.id=m.conversation_id
+                        WHERE m.account_id=? AND c.account_id=? AND m.platform='qq'""",(encode(context['hashes']),account_id,account_id))
+                    for row in rows:
+                        if row['scope_kind'] not in context.get('allowed_kinds',['group']):raise CoreError('SCOPE_NOT_ALLOWED','来源越出本次会话范围。')
+                        message=projection({key:row[key] for key in MESSAGE_COLUMNS.split(',')})
+                        if message['content_hash']!=context['hashes'][message['id']]:raise CoreError('AI_SOURCE_CHANGED','任务期间来源消息变化，不能保存最终分析。')
+                        selected.append(message)
+                    if len(selected)!=len(context['hashes']):raise CoreError('AI_SOURCE_CHANGED','部分来源已移除，不能保存最终分析。')
                 payload={'summary':result.get('answer',''),'items':[]}
                 for key in ('people_memory','group_memory'):
                     values=result.get(key,[])

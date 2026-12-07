@@ -1,4 +1,5 @@
 const {dayRows,relationshipSystem,styleSystem,renderRelationship}=require('./workspace-relationship');
+const {discussionAnswer}=require('./workspace-discussion');
 const {lookupAnswer}=require('./workspace-lookup');
 const {generate,modelDescriptor}=require('./model-gateway');
 const {isCourseworkDigest,isInboxDigest,inboxAnswer,summarizeDigest}=require('./workspace-digests');
@@ -91,6 +92,9 @@ function createWorkspaceAgent({rpc,settings,progress=()=>{},generateImpl=generat
    const apiKey=profile&&store.getModelApiKey(profile.id);
    const lookup=begun.lookup;
    if(lookup?.id){
+    if(lookup.mode==='discussion'){
+     return await discussionAnswer({lookup,question:lookup.request===input.question?input.question:lookup.request+'\n'+input.question,scope,rpc,signal:controller.signal,profile,model,apiKey,generateImpl,emit,parse:parseOperation});
+    }
     if(['count','latest','last_outgoing','matches_count','export','course','quotes'].includes(lookup.mode)){
      emit('正在按指定会话和日期核对原记录…');
      return await lookupAnswer({lookup,question:lookup.request===input.question?input.question:lookup.request+'\n'+input.question,scope,rpc,signal:controller.signal,profile,model,apiKey,generateImpl,emit});
