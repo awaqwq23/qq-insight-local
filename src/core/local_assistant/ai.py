@@ -34,6 +34,7 @@ def projection(row):
     return item
 
 MESSAGE_COLUMNS='id,conversation_id,sent_at,sender_name,sender_qq,sender_key,text,media_json,reply_json,direction,content_kind'
+SCHEDULABLE_FEATURES=tuple(key for key in FEATURES if key not in ('identity','style','profile'))
 
 
 class GroupAI:
@@ -62,7 +63,7 @@ class GroupAI:
         return group
 
     def catalog(self):
-        return {'version': VERSION, 'items':[{'id':key,'name':value[0],'requirement':value[1],'prompt':system_prompt(key),'schedulable':key not in ('identity','style')} for key,value in FEATURES.items()]}
+        return {'version': VERSION, 'items':[{'id':key,'name':value[0],'requirement':value[1],'prompt':system_prompt(key),'schedulable':key in SCHEDULABLE_FEATURES} for key,value in FEATURES.items()]}
 
     def get_group(self, conversation_id, account_id, platform='qq'):
         self.group(conversation_id, account_id, platform)
@@ -70,6 +71,7 @@ class GroupAI:
             row = conn.execute('SELECT settings_json FROM ai_group_settings WHERE conversation_id=?',(conversation_id,)).fetchone()
             memory_rows=conn.execute('SELECT kind,count(*) total,count(DISTINCT CASE WHEN kind=\'person\' THEN subject END) people FROM ai_memories WHERE conversation_id=? GROUP BY kind',(conversation_id,)).fetchall()
         config = {**DEFAULT_GROUP, **(json.loads(row[0]) if row else {})}
+        if config['schedule_feature'] not in SCHEDULABLE_FEATURES:config['schedule_minutes']=0
         if hasattr(self.service,'chat_memory'):
             with self.storage.connect() as conn:config['remember']=config['remember'] and self.service.chat_memory.enabled(conn,conversation_id)
         if not row: config['role'] = self.service.get_profile(conversation_id,account_id,platform)['role_text']
@@ -113,8 +115,10 @@ class GroupAI:
                 if not integer(settings[key],low,high) or (key=='schedule_minutes' and 0<settings[key]<5): raise CoreError('INVALID_PARAMS','频率至少5分钟，收藏配额应为有效整数。')
                 config[key]=settings[key]
         if 'schedule_feature' in settings:
-            if settings['schedule_feature'] not in FEATURES or settings['schedule_feature'] in ('identity','style'): raise CoreError('INVALID_PARAMS','定时分析功能无效。')
+            if settings['schedule_feature'] not in SCHEDULABLE_FEATURES: raise CoreError('INVALID_PARAMS','该功能不支持定时分析。')
             config['schedule_feature']=settings['schedule_feature']
+        if config['schedule_minutes'] and config['schedule_feature'] not in SCHEDULABLE_FEATURES:
+            raise CoreError('INVALID_PARAMS','该功能不支持定时分析，请先关闭定时任务。')
         with self.storage.connect() as conn:
             conn.execute('INSERT INTO ai_group_settings VALUES(?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET settings_json=excluded.settings_json,updated_at=excluded.updated_at',(conversation_id,encode(config),now()))
             if 'remember' in settings:
@@ -192,7 +196,7 @@ class GroupAI:
             if isinstance(value,dict):
                 for key in ('summary','title','body','uncertainty','evaluation'):
                     if isinstance(value.get(key),str):value[key]=pattern.sub(lambda match:labels[match[0]],value[key])
-                for key in ('items','people_memory','group_memory'):
+                for key in ('items','people_memory','group_memory','summaries'):
                     if isinstance(value.get(key),list):
                         for child in value[key]:visit(child)
         visit(payload)
@@ -380,7 +384,7 @@ class GroupAI:
         adaptive=limits.get('context_tokens',0)>32768 and limits.get('basis') in ('manual','official','metadata','reported')
         chunk_limit=budget['chunk_chars']
         if adaptive:
-            output=min(budget['output_tokens'],limits.get('output_limit_tokens',limits.get('output_tokens',budget['output_tokens'])),limits.get('context_tokens',10000000)-1024)
+            output=min(16384,budget['output_tokens'],limits.get('output_limit_tokens',limits.get('output_tokens',budget['output_tokens'])),limits.get('context_tokens',10000000)-1024)
             available=min(limits['context_tokens']-output-8192,limits.get('input_tokens',10000000)-8192,budget['per_run_tokens']-output-8192,180000)
             if limits.get('tpm_tokens'):available=min(available,int(limits['tpm_tokens']*.8)-output-8192)
             chunk_limit=max(2000,int(available*.7))
@@ -596,7 +600,7 @@ class GroupAI:
                 options['output_chars']=requested_chars if reduction and siblings==1 else min(200,requested_chars) if options.get('hierarchical') else requested_chars
             update_stage_chars()
             model=json.loads(job['model_json']);limits=self._model_limits(model)
-            output=min(budget['output_tokens'],limits.get('output_limit_tokens',limits.get('output_tokens',budget['output_tokens'])),limits.get('context_tokens',10000000)-1024)
+            output=min(16384,budget['output_tokens'],limits.get('output_limit_tokens',limits.get('output_tokens',budget['output_tokens'])),limits.get('context_tokens',10000000)-1024)
             cap=min(limits.get('context_tokens',10000000)-output-1024,limits.get('input_tokens',10000000))
             if limits.get('tpm_tokens'):cap=min(cap,int(limits['tpm_tokens']*.8)-output-512)
             if config['images'] and not reduction:cap-=14000  # Reserve room for two bounded OCR descriptions.
@@ -604,7 +608,7 @@ class GroupAI:
                 if reduction:return hierarchy.system(job['feature'],options['output_chars'])
                 if options.get('hierarchical'):
                     value=hierarchy.system(job['feature'],options['output_chars']).replace('你是本群分段摘要的汇总助手','你是本群原消息分段读取助手').replace(hierarchy.NOTICE,'先把本段原消息整理成带当前证据的短摘要，供后续汇总；不推断未读的其他分段。')
-                    if config.get('remember'):value+='\n可在顶层返回people_memory数组（最多20人），每项subject为本段发言者真实QQ/UID、title、body、uncertainty、evidence_ids。仅归纳有本人发言证据的表达习惯或明确偏好，不做人格诊断。同时返回group_memory数组，每个已读群一项：conversation_id须为群实际ID或输入groups中别名，body总结群主题与变化，evaluation给有证据的暂定交流评价，evidence_ids只来自该群。'
+                    if config.get('remember') and job['feature']=='profile':value+='\n仅输出本次要求的成员阶段画像，不另外制作群评价或重复人物观察。'
                     return value.replace('最多6项','最多3项') if output<1024 else value
                 return system_prompt(job['feature'],options.get('output_chars'))
             system=stage_system()
@@ -700,6 +704,9 @@ class GroupAI:
             selected_keys={mapping[r] for r in references};full=[m for m in full if m['id'] in selected_keys]
             value=json.loads(encode(result))
             self._restore_people_labels(value,wire.get('people',{}),full)
+            if isinstance(value.get('summaries'),list):
+                for entry in value['summaries']:
+                    if isinstance(entry,dict) and isinstance(entry.get('conversation_id'),str):entry['conversation_id']=wire.get('groups',{}).get(entry['conversation_id'],entry['conversation_id'])
             for field in ('items','people_memory','group_memory'):
                 if not isinstance(value.get(field,[]),list):raise CoreError('AI_OUTPUT_INVALID','压缩记忆字段须为数组。')
                 for item in value.get(field,[]):
@@ -707,7 +714,7 @@ class GroupAI:
                         item['evidence_ids']=[mapping.get(k,k) if isinstance(k,str) else k for k in item['evidence_ids']]
                         if isinstance(item.get('conversation_id'),str):item['conversation_id']=wire.get('groups',{}).get(item['conversation_id'],item['conversation_id'])
             # A partial long message cannot establish coverage of the whole original message.
-            if any(m.get('parts',1)>1 for m in full):saved={'compressed_messages':0,'context':self._validate(value,full,[],'context'),'notice':'长消息分段摘录暂用于本轮，全部分段成功前不标记完整覆盖。'}
+            if any(m.get('parts',1)>1 for m in full):saved={'compressed_messages':0,'context':self._validate(ai_context.normalize_summary_result(value,full)[0],full,[],'context'),'notice':'长消息分段摘录暂用于本轮，全部分段成功前不标记完整覆盖。'}
             else:saved=self.service.chat_memory.store_context(conn,job['account_id'],full,value,job_id)
             reverse={v:k for k,v in mapping.items()}
             saved['uncompressed_references']=[reverse[k] for k in saved.pop('uncompressed_message_ids',[]) if k in reverse]
@@ -796,7 +803,7 @@ class GroupAI:
             if not isinstance(group,str) or not isinstance(evidence,list) or not evidence or any(not isinstance(key,str) or key not in allowed or allowed[key]['conversation_id']!=group for key in evidence):
                 notes.append('跳过一条群记忆：证据未对应此来源群；保留有效回答与其他记忆。');continue
             groups.append({'conversation_id':group,'body':value['body'][:2000],'evaluation':str(value.get('evaluation') or '')[:1000],'evidence_ids':list(dict.fromkeys(evidence))})
-        return {'summary':payload['summary'][:20000],'items':valid,'people_memory':people,'group_memory':groups,'validation_notes':notes}
+        return {'summary':payload['summary'][:100000 if feature=='context' else 20000],'items':valid,'people_memory':people,'group_memory':groups,'validation_notes':notes}
 
     def commit_chunk(self,job_id,attempt,result,usage=None):
         error=None
@@ -1097,8 +1104,8 @@ class GroupAI:
             for row in conn.execute('SELECT s.*,c.account_id,g.settings_json FROM ai_schedules s JOIN conversations c ON c.id=s.conversation_id JOIN ai_group_settings g ON g.conversation_id=s.conversation_id WHERE s.next_at<=?',(current,)).fetchall():
                 config=json.loads(row['settings_json'])
                 if not config['schedule_minutes']:continue
-                if row['feature']=='identity':continue
-                if row['feature']=='profile' and not config['remember']:continue
+                if row['feature'] not in SCHEDULABLE_FEATURES:continue
+                if config.get('schedule_feature')!=row['feature']:continue
                 due.append({'conversation_id':row['conversation_id'],'account_id':row['account_id'],'feature':row['feature'],'options':{'mode':'incremental','limit':1000}})
                 conn.execute('UPDATE ai_schedules SET next_at=? WHERE conversation_id=?',(current+config['schedule_minutes']*60,row['conversation_id']))
         return {'items':due}

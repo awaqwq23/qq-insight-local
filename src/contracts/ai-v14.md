@@ -1,5 +1,43 @@
 # 原始任务、批量检索、自适应读取与逐字文件（0.17.0-rel）
 
+## 0.18.24-rel · 范围标签显示成员名片
+
+query_scope.sender 是成员检索标识，sender_label 是供界面使用的显示名。
+
+## 0.18.23-rel · 继续追问推荐，修改查询范围
+
+workspace.finish 中 recommendations 的各项包含 reason、brief 和属于本轮 evidence_ids 的 reference，以及最多五条本轮已读的段内 references。workspace.begin 在已验证的逐段追问中返回 pick_followup。workspace.chat.get 历史项可返回 query_scope（kind、title、date、sender）。修改范围后由核心重新解析并执行账号、固定会话与日期约束。
+
+## 0.18.22-rel · 每段推荐都能回看原消息
+
+多段推荐返回 recommendations 数组，各项以 reason 和 references 表示推荐理由和本段候选编号。桌面从各项选择可核验的不同原话，按用户明确指定的数量上限保留各段，再按显示顺序传给 workspace.finish 的 evidence_ids。无匹配时沿用 has_match=false。
+
+## 0.18.21-rel · 从引文回到原消息
+
+workspace.chat.get 的每轮 citations 包含本轮回答中唯一匹配的引文文本及 reference。workspace.chat.source(session_id,run_id,reference,account_id,limit,order) 只接受当前账号和当前分支中的可核验引文，并复用 message.context 返回同会话附近原消息。来源已变化、含混或越界时无法定位。它不使用模型、不更改已保存回答或账本。
+
+## 0.18.20-rel · 摘要追问与兴趣讨论的上下文
+
+兴趣线索在 scope 内用 statistics 核对命中数。read_context 的 neighbors 只接受已绑定群和日期的 discussion 查询，每端至多 2 条且在 5 分钟内，重叠邻域去重。原话仅由本轮记录生成，正文去掉模型使用的内部来源编号占位符。明确无相关推荐时省略聊天摘录。
+
+## 0.18.19-rel · 指定群聊的总结与推荐
+
+QQ Insight 0.18.19-rel 的全局问答按当前账号、群和日期组织上下文，负责群摘要、气氛、兴趣推荐和成员表达风格四类处理，并在推荐有据时附带原话、分钟与发言人。群名中包含“作业”等词不会影响摘要范围，精确数量统计仍走本地统计。兴趣推荐在指定明确兴趣时优先查找直接提及，无字面命中时转为分析当天讨论；未指定兴趣时则筛选有依据的看点。群日摘要按容量整理全天所有时段，少量发言场景下仅支持输出当时观察。
+
+群语义查询使用 discussion 模式。核心约束日期和会话，指定成员时同时约束 sender。推荐先查兴趣词，零命中时回到同群同日语义材料。分析与综合均按次预占和结算，原话由本轮记录生成。
+
+## 0.18.18-rel · 私聊引语校验与日期承接
+
+日期私聊的回答仅采用本轮来源。逐句核对引号内文字与发言方；无法核实的语句或编号单独省略，最多展示 5 个有效来源。来源哈希在保存前照常复核。首次完整回包缺少可用分析时可按相同材料追加一次计量校正。若仍只有已核实的部分结果，workspace.finish 返回 partial。实际拒绝、截断和取消沿用失败或取消状态。
+
+“这一天”“那一天”“同一天”沿用当前分支选定日期；“今天”“最近一天”按北京时间确定。失败或部分完成的轮次仅在已经核对过原记录时可延续其已选查询范围。
+
+## 0.18.17-rel · 单会话精确检索与追问
+
+workspace.begin 将已识别的单会话任务作为 lookup 返回，保存本轮会话 ID、种类、日期的左闭右开 Unix 秒范围及检索意图。缺少必要信息时返回 clarification，workspace.finish 将该轮存为 needs_input。补充只读取当前账号、会话分支紧邻的待补充轮次。切换对象或日期时重新查询，普通新主题使用原有群聊默认权限。
+
+本地检索用 statistics 或 search_messages，发送统计、末条时间、字面原话时无需模型。逐字导出调用 export_messages 重新校验来源，单文件上限沿用 2000 条。解释课程任务时用所选会话与时段的候选原话，按引用编号和原文展示私聊态度与风格。穷举分页没有旧版跨课程概要的每群 15 条上限；单条答复长度、工具次数和模型输入容量仍受各自限制。
+
 更新ai-v13“所有新材料先压缩”规则。短材料直接原文，长材料才按需复用/压缩；原话文件必须回源生成，不能用有损摘要或模型重抄代替正文。
 
 ## 对话任务
@@ -37,3 +75,9 @@ task包含用户原始request、最近六条refinements、continuation、verbati
 time_boundaries.requested对当前原始任务及补充中的单个YYYY-MM-DD或今天提供Asia/Shanghai原生start/end/date；日期范围仍由用户要求及受控工具处理，不猜单日。指定日期全部私聊MD任务预载对应日范围。image_target在begin返回，图片任务可运行64步，其他仍32步；images默认20条并返回真实next_offset。
 
 finish的文件目标即使零来源也须创建明确空结果文件；取消/失败可以终止。图片目标不足返回AGENT_TASK_INCOMPLETE，包含已保存数和已识图编号，不能误记成功。缺少最终来源的错误返回本轮可用编号，引导真实引用，不自动补证据。旧分块context_reuse=false直接回原文，不暗中复用压缩。
+
+## 指定日期的私聊问答（0.18.16-rel）
+
+QQ Insight 0.18.16-rel 支持在指定日期与私聊后追问“他那天对我是什么感情”，引用将基于来源编号、原文、分钟和收发方生成，且仅复用当前分支上一轮明确的私聊日期。
+
+`workspace.begin` 的 `focused_read.relationship_day` 表示已解析到单一私聊及日期。`needs_relationship_day` 表示指代缺少可用范围，桌面端显示澄清。读取使用 `prefer_cache=false`。成功完成前，`workspace.finish` 核对本轮来源编号与消息哈希。缺少终止标记、明确拒绝、引文无效或仅覆盖部分当日材料时保留失败状态。

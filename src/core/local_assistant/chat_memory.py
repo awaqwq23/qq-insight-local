@@ -166,14 +166,16 @@ class ChatMemory:
 
     def store_context(self, conn, account_id, messages, result, run_id):
         """Commit a validated reading step independently of the later user-task answer."""
+        groups={m['conversation_id'] for m in messages}
+        result,summary_by_group=ai_context.normalize_summary_result(result,messages)
         checked=self.service.ai._validate(result,messages,[],'context')
-        groups={m['conversation_id'] for m in messages};stamp=now();saved_messages=[];chunks=[]
+        stamp=now();saved_messages=[];chunks=[]
         for cid in groups:
             if not self.enabled(conn,cid):continue
             selected=[m for m in messages if m['conversation_id']==cid];keys={m['id'] for m in selected}
             items=[i for i in checked['items'] if set(i['evidence_ids'])<=keys]
             observations=[g for g in checked['group_memory'] if g['conversation_id']==cid]
-            summary='\n'.join(g['body'] for g in observations) or ('\n'.join(i['body'] for i in items) if len(groups)>1 else checked['summary'])
+            summary=summary_by_group.get(cid,'') if summary_by_group is not None else '\n'.join(g['body'] for g in observations) or ('\n'.join(i['body'] for i in items) if len(groups)>1 else checked['summary'])
             if not summary.strip():
                 checked['validation_notes'].append('一个来源会话缺少独立摘要，保留其原文继续读取；已完成的其他摘要保存。');continue
             neutral={**checked,'summary':summary,'items':items,'group_memory':observations,
@@ -189,7 +191,6 @@ class ChatMemory:
     def coverage(self, conversation_id, account_id):
         self.service._conversation(conversation_id,account_id)
         with self.storage.connect() as conn:
-            self._backfill(conn,conversation_id,account_id)
             rows=conn.execute('''SELECT row_number() OVER(ORDER BY m.sent_at,m.id) ordinal,
               x.message_id covered FROM messages m LEFT JOIN ai_message_memory x ON x.message_id=m.id
               AND x.account_id=m.account_id AND x.conversation_id=m.conversation_id

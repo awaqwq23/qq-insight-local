@@ -22,7 +22,11 @@ app.whenReady().then(async () => {
         discoverSources: async () => ({items:[],accounts:[{account_id:'synthetic',account_label:'合成离线账号',offline:true}],settings}),
         rpc: async method => method === 'system.health' ? {message_count:205} : method === 'dashboard.overview' ? {recent_conversations:[],message_count:205} : {items:[]},
       };
-      showView('settings');showSettingsPage('data');
+      showView('settings');showSettingsPage('models');
+      await syncCurrent();
+      const noSourceData=settingsUI.page==='data'&&!$('#settings-data').hidden;
+      $('#import-demo-database').click();await new Promise(resolve=>setTimeout(resolve,20));
+      const demoPicked=$('#manual-format').value==='app_db'&&state.manualFile?.format==='app_db'&&!$('#manual-import').disabled;
       $('#manual-format').value='qq_encrypted'; updateManualFormat();
       const encryptedKeyVisible=getComputedStyle($('#manual-key-field')).display !== 'none';
       await pickDatabase(); $('#manual-key').value='0123456789abcdef';
@@ -37,9 +41,22 @@ app.whenReady().then(async () => {
       window.qqInsight.importDatabase=async()=>{throw new Error('合成文件不兼容')};
       await importDatabase();
       const recovered=!state.transferBusy && !$('#manual-import').disabled && $('#transfer-status').textContent.includes('不兼容');
+      state.pendingSource={sourceId:'known-id',importMode:'full',automaticKeyExtraction:true};
+      showDecryptModal(state.pendingSource);
+      window.qqInsight.prepareSource=async()=>{throw new Error('已找到数据库，本次未取得密钥');};
+      window.qqInsight.selectDatabaseSource=async id=>({token:id,name:'nt_msg.db',format:'qq_encrypted',accountId:'source-owner'});
+      await confirmDecrypt();
+      const persistentError=$('#decrypt-message').textContent.includes('未取得密钥');
+      $('#manual-decrypt').click(); await new Promise(resolve=>setTimeout(resolve,0));
+      const boundImport=state.manualFile?.token==='known-id' && $('#manual-account').value==='source-owner'
+        && $('#manual-account').readOnly && $('#manual-mode').value==='full' && document.activeElement===$('#manual-key');
+      $('#manual-format').value='qq_plain'; updateManualFormat();
+      const clearedOwner=!$('#manual-account').readOnly && !$('#manual-account').value;
       $('#toast').className='toast';
-      return {requests,encryptedKeyVisible,importStatus,offlineAccount,hidden,invalidated,exportStatus,recovered};
+      return {persistentError,boundImport,clearedOwner,noSourceData,demoPicked,requests,encryptedKeyVisible,importStatus,offlineAccount,hidden,invalidated,exportStatus,recovered};
     })()`);
+    assert.equal(result.persistentError,true); assert.equal(result.boundImport,true); assert.equal(result.clearedOwner,true);
+    assert.equal(result.noSourceData,true);assert.equal(result.demoPicked,true);
     assert.equal(result.encryptedKeyVisible, true);
     assert.equal(result.requests[0].format, 'qq_encrypted');
     assert.equal(result.requests[0].databaseKey, '0123456789abcdef');

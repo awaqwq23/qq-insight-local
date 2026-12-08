@@ -135,13 +135,13 @@ app.whenReady().then(async () => {
   await rpc('ai.pricing.apply',{catalog:officialPriceCatalog()}).catch(()=>console.warn('历史费用补算失败，已保留原记录。'));
   createWindow();
   const outputSettings=createOutputSettings({store:settingsStore,rpc});
-  const rendererMethods = new Set(['system.health', 'dashboard.overview', 'conversation.list', 'message.list', 'message.search', 'insights.work_digest', 'profile.save', 'profile.get', 'message.context', 'message.repair', 'conversation.pin', 'favorite.set', 'favorite.list', 'media.read', 'media.refresh', 'ai.catalog', 'chat.settings.get', 'chat.settings.save', 'chat.memory.coverage', 'chat.memory.list', 'self.get', 'self.save', 'self.memory', 'workspace.history', 'workspace.chat.create', 'workspace.chat.list', 'workspace.chat.recent', 'workspace.chat.get', 'workspace.chat.rename', 'workspace.chat.select', 'workspace.history.delete', 'group.get', 'group.save', 'ai.history', 'ai.history.delete', 'ai.memory.list', 'ai.memory.update', 'ai.item.update', 'ai.budget.get', 'ai.budget.save', 'ai.usage.list']);
+  const rendererMethods = new Set(['system.health', 'dashboard.overview', 'conversation.list', 'message.list', 'message.search', 'insights.work_digest', 'profile.save', 'profile.get', 'message.context', 'message.repair', 'conversation.pin', 'favorite.set', 'favorite.list', 'media.read', 'media.refresh', 'ai.catalog', 'chat.settings.get', 'chat.settings.save', 'chat.memory.coverage', 'chat.memory.list', 'self.get', 'self.save', 'self.memory', 'workspace.history', 'workspace.chat.create', 'workspace.chat.list', 'workspace.chat.recent', 'workspace.chat.get', 'workspace.chat.source', 'workspace.chat.rename', 'workspace.chat.select', 'workspace.history.delete', 'group.get', 'group.save', 'ai.history', 'ai.history.delete', 'ai.memory.list', 'ai.memory.update', 'ai.item.update', 'ai.budget.get', 'ai.budget.save', 'ai.usage.list']);
   ipcMain.handle('core:rpc', ipcSafe((_, method, params) => {
     if (!rendererMethods.has(method)) throw new Error('该操作需要通过专用入口执行。');
     if(method==='ai.budget.save')return outputSettings.saveBudget(params?.settings);
     return rpc(method, params);
   }));
-  registerDatabaseTransfer({ ipcMain, dialog, window: () => mainWindow, rpc, settings: () => settingsStore,
+  registerDatabaseTransfer({ ipcMain, dialog, discoveredSources, window: () => mainWindow, rpc, settings: () => settingsStore,
     getOperation: () => activeSourceOperation, setOperation: value => { activeSourceOperation = value; }, ipcSafe });
   registerRosterExport({ ipcMain, dialog, window: () => mainWindow, rpc, ipcSafe, BrowserWindow });
   ipcMain.handle('licenses:open',ipcSafe(async()=>{
@@ -157,11 +157,11 @@ app.whenReady().then(async () => {
     if (error) throw new Error(error);
   }));
   let capacityController=null;
-  aiCoordinator = registerAI({ ipcMain, rpc, settings: () => settingsStore, window: () => mainWindow, ipcSafe, busy: () => Boolean(activeSourceOperation)||Boolean(capacityController)||Boolean(workspaceCoordinator?.status().running) });
-  workspaceCoordinator=registerWorkspaceAgent({ipcMain,rpc,settings:()=>settingsStore,window:()=>mainWindow,ipcSafe,busy:()=>Boolean(activeSourceOperation)||Boolean(capacityController)||Boolean(aiCoordinator?.status().running),dialog,shell});
+  aiCoordinator = registerAI({ ipcMain, rpc, settings: () => settingsStore, window: () => mainWindow, ipcSafe, busy: () => Boolean(activeSourceOperation)||Boolean(capacityController) });
+  workspaceCoordinator=registerWorkspaceAgent({ipcMain,rpc,settings:()=>settingsStore,window:()=>mainWindow,ipcSafe,busy:()=>Boolean(activeSourceOperation),dialog,shell});
   ipcMain.handle('settings:get', () => settingsStore.publicValue());
   ipcMain.handle('settings:save', ipcSafe((_, input) => outputSettings.saveSettings(input)));
-  ipcMain.handle('model:limits',(_,input={})=>limitsFor({provider:String(input.provider||''),baseUrl:String(input.baseUrl||''),model:String(input.model||'')}));
+  ipcMain.handle('model:limits',(_,input={})=>limitsFor(settingsStore.withDiscoveredLimits({provider:String(input.provider||''),baseUrl:String(input.baseUrl||''),model:String(input.model||''),apiKey:String(input.apiKey||'')||settingsStore.getModelApiKey(String(input.profileId||''))})));
   ipcMain.handle('model:cancel-capacity',()=>{capacityController?.abort();return {cancelled:Boolean(capacityController)};});
   ipcMain.handle('model:test-capacity',ipcSafe(async(_,input={})=>{
     if(capacityController||aiCoordinator.status().running)throw new Error('请等待当前 AI 分析或容量测试完成。');
@@ -171,11 +171,14 @@ app.whenReady().then(async () => {
   }));
   ipcMain.handle('model:discover', ipcSafe(async (_, input = {}) => {
     const apiKey = String(input.apiKey || '') || settingsStore.getModelApiKey(String(input.profileId || ''));
-    return discoverModels({
+    const configuration={
       provider: String(input.provider || 'openai-compatible'),
       baseUrl: String(input.baseUrl || ''),
       apiKey,
-    });
+    };
+    const result=await discoverModels(configuration);
+    settingsStore.recordModelCatalog(configuration,result);
+    return {...result,settings:settingsStore.publicValue()};
   }));
   ipcMain.handle('model:pricing',()=>({text:officialPrice(settingsStore.data.modelProfiles.find(p=>p.id===settingsStore.data.activeModelProfileId)),vision:officialPrice(settingsStore.data.mediaProfiles.vision),speech:officialPrice(settingsStore.data.mediaProfiles.speech)}));
   ipcMain.handle('model:discover-media',ipcSafe(async(_,kind)=>{
@@ -204,7 +207,7 @@ app.whenReady().then(async () => {
   }));
   ipcMain.handle('source:discover', async (_, platform = 'qq') => {
     const extraRoots = process.env.QQ_INSIGHT_SCAN_ROOT ? [process.env.QQ_INSIGHT_SCAN_ROOT] : [];
-    const result = await rpc('source.discover', { platform, extra_roots: extraRoots });
+    const result = await rpc('source.discover', { platform, extra_roots: extraRoots, documents_dir: app.getPath('documents') });
     discoveredSources.clear();
     for (const item of result.items || []) {
       const account = settingsStore.publicValue().accounts[item.account_id] || {};
@@ -229,6 +232,9 @@ app.whenReady().then(async () => {
     if (activeSourceOperation) throw new Error('已有导入或导出任务正在运行，请等待完成。');
     const source = discoveredSources.get(input.sourceId);
     if (!source) throw Object.assign(new Error('数据源列表已变化，请重新扫描。'), { code: 'SOURCE_STALE' });
+    if (source.manual_unlock && !settingsStore.getDatabaseKey(source.account_id)) {
+      return { requiresManualKey: true };
+    }
     if (source.requires_decryption && !input.confirmed) {
       return {
         requiresConfirmation: true,

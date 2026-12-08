@@ -38,3 +38,12 @@ if os.environ.get('QQ_AI_TEST_VISION')=='1':
   conn.execute('UPDATE messages SET media_json=? WHERE id=?',(json.dumps([{'type':'image','filename':'synthetic.png'}]),'synthetic-7'))
   conn.execute('INSERT INTO message_media VALUES(?,?,?)',('synthetic-7',0,asset))
  service.ai.save_group('synthetic-group','synthetic',{'images':True,'image_model':'qwen-vl-plus'})
+
+# Whole-roster UI fixture: 205 cached members cross the 100-row batch boundary.
+if '--student-roster' in sys.argv:
+ with service.storage.connect() as conn:
+  conn.execute("UPDATE conversations SET peer_qq='900001' WHERE id='synthetic-group' AND account_id='synthetic'")
+  conn.execute("INSERT INTO qq_member_caches VALUES('synthetic','900001',205,'2026-12-07T00:00:00Z')")
+  conn.executemany('INSERT INTO qq_group_members VALUES(?,?,?,?,?,?,?)', [
+   ('synthetic','900001',f'{i:04d}',f'student-{i}',str(200000+i),'合成昵称',
+    '' if i==100 else f'王明 {10000+i:08d}') for i in range(205)])

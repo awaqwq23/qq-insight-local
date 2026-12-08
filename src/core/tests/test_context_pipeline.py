@@ -23,6 +23,49 @@ class ContextPipelineTest(unittest.TestCase):
         result={'summary':'合成上下文：安排和收到确认。','items':[{'title':'安排','body':'本段围绕课程安排交流。','evidence_ids':refs[:1]}],**extra}
         return self.app.workspace_agent.context_commit(run,'a',refs,result)
 
+    def test_concise_summary_keeps_source_coverage_without_observation_arrays(self):
+        run=self.start();read=self.read(run)
+        saved=self.app.workspace_agent.context_commit(run,'a',read['uncompressed_references'],{'summary':'合成安排已确认，细节可回源。'})
+        self.assertEqual(saved['compressed_messages'],2)
+        self.assertEqual(saved['context']['people_memory'],[])
+        final=self.app.workspace_agent.finish(run,'a',{'answer':'用户要求的简短结论。'})
+        self.assertEqual(final['status'],'completed')
+
+    def test_concise_cross_group_summaries_stay_in_their_own_source(self):
+        agent=self.app.workspace_agent;run=agent.begin('a','总结两个群')['run_id']
+        read=agent.tool(run,'a','read_context',{'conversation_ids':['group-a','group-b'],'prefer_cache':False})
+        aliases={v:k for k,v in read.get('groups',{}).items()}
+        saved=agent.context_commit(run,'a',read['uncompressed_references'],{'summaries':[{'conversation_id':aliases.get('group-a','group-a'),'summary':'仅来源A的合成总结。'},{'conversation_id':aliases.get('group-b','group-b'),'summary':'仅来源B的另一总结。'}]})
+        self.assertEqual(saved['compressed_messages'],3)
+        with self.app.storage.connect() as conn:
+            rows={r['conversation_id']:json.loads(r['result_json']) for r in conn.execute("SELECT conversation_id,result_json FROM ai_contexts WHERE feature='context'")}
+        self.assertEqual(rows['group-a']['summary'],'仅来源A的合成总结。')
+        self.assertEqual(rows['group-b']['summary'],'仅来源B的另一总结。')
+        self.assertNotIn('来源B',json.dumps(rows['group-a'],ensure_ascii=False))
+
+    def test_concise_summary_cannot_attribute_another_conversation(self):
+        run=self.start();read=self.read(run)
+        with self.assertRaises(CoreError):self.app.workspace_agent.context_commit(run,'a',read['uncompressed_references'],{'summaries':[{'conversation_id':'group-c','summary':'越界总结'}]})
+
+    def test_compact_partial_message_summary_does_not_claim_full_coverage(self):
+        job=self.prepare();request=self.ai.next_chunk(job['job_id'])
+        with self.app.storage.connect() as conn:
+            row=conn.execute('SELECT messages_json FROM ai_chunks WHERE job_id=? AND attempt=?',(job['job_id'],request['attempt'])).fetchone()
+            messages=json.loads(row[0]);messages[0]['parts']=2
+            conn.execute('UPDATE ai_chunks SET messages_json=? WHERE job_id=? AND attempt=?',(json.dumps(messages),job['job_id'],request['attempt']))
+        context=self.ai.context(job['job_id'],request['attempt'])
+        saved=self.ai.context(job['job_id'],request['attempt'],{'summary':'仅当前长消息片段的合成总结。'},context['references'])
+        self.assertEqual(saved['compressed_messages'],0)
+        self.assertEqual(self.app.chat_memory.coverage('group-a','a')['compressed'],0)
+
+    def test_compact_summary_is_not_silently_cut_at_old_character_limit(self):
+        run=self.start();read=self.read(run);summary='source summary '*2000
+        saved=self.app.workspace_agent.context_commit(run,'a',read['uncompressed_references'],{'summary':summary})
+        self.assertEqual(saved['context']['summary'],summary)
+        with self.app.storage.connect() as conn:
+            stored=json.loads(conn.execute("SELECT result_json FROM ai_contexts WHERE conversation_id='group-a' AND feature='context'").fetchone()[0])
+        self.assertEqual(stored['summary'],summary)
+
     def test_prepare_once_reuse_across_persona_and_presets_only_delta(self):
         run=self.start();read=self.read(run);saved=self.compressed(run,read)
         self.assertEqual(saved['compressed_messages'],2)
@@ -69,6 +112,28 @@ class ContextPipelineTest(unittest.TestCase):
         self.assertEqual(self.app.chat_memory.coverage('group-b','a')['read'],0)
         agent.finish(run,'a',error='模拟后续失败')
         self.assertEqual(self.app.chat_memory.coverage('group-a','a')['read'],2)
+
+    def test_group_overview_excerpts_long_records_without_changing_sources(self):
+        run=self.app.workspace_agent.begin('a','这个群主要聊什么的',conversation_id='group-a')
+        self.assertTrue(run['focused_read']['representative_sample'])
+        another=self.app.workspace_agent.begin('a','概括一下这个群',conversation_id='group-a')
+        self.assertTrue(another['focused_read']['representative_sample'])
+        stopped=self.app.workspace_agent.finish(another['run_id'],'a',{'answer':'容量不足，未取得样本。','partial_analysis':True})
+        self.assertEqual(stopped['status'],'partial')
+        for question in ('这个群主要聊什么，贴出原话','这个群主要聊什么，精确统计','概括这个群成员100001的发言'):
+            self.assertIsNone(self.app.workspace_agent.begin('a',question,conversation_id='group-a').get('focused_read'))
+        exact=self.start('贴出原话')
+        original=self.read(exact,_overview=True)
+        self.assertNotIn('excerpt_notice',original)
+        self.assertTrue(all('〔中间节选省略〕' not in row[4] for row in original['messages']))
+        focus=run['focused_read']
+        result=self.read(run['run_id'],_overview=True,_max_bytes=6000,start=focus['start'],end=focus['end'])
+        self.assertEqual(result['selected_messages'],2)
+        self.assertLessEqual(len(json.dumps(result,ensure_ascii=False).encode()),6000)
+        self.assertTrue(all('〔中间节选省略〕' in row[4] for row in result['messages']))
+        self.assertIn('不能用于逐字',result['excerpt_notice'])
+        with self.app.storage.connect() as conn:
+            self.assertGreater(len(conn.execute("SELECT text FROM messages WHERE id='m0'").fetchone()[0]),1000)
 
     def test_large_supplemental_memory_does_not_block_short_source_records(self):
         with self.app.storage.connect() as conn:
@@ -149,6 +214,9 @@ class ContextPipelineTest(unittest.TestCase):
         job=self.prepare(limit=100);request=self.ai.next_chunk(job['job_id'])
         self.ai.commit_chunk(job['job_id'],request['attempt'],self.output(request),{'input_tokens':10,'output_tokens':10})
         self.ai.fail(job['job_id'],known_not_sent=True)
+        with self.app.storage.connect() as conn:conn.execute("DELETE FROM ai_message_memory WHERE conversation_id='group-a'")
+        self.assertEqual(self.app.chat_memory.coverage('group-a','a')['compressed'],0,'opening or reading coverage must not migrate legacy jobs')
+        with self.app.storage.connect() as conn:self.app.chat_memory._backfill(conn,'group-a','a')
         covered=self.app.chat_memory.coverage('group-a','a')
         self.assertGreater(covered['compressed'],0);self.assertGreater(covered['unread'],0)
         with self.app.storage.connect() as conn:conn.execute("UPDATE messages SET text='旧来源更改' WHERE id='m0'")

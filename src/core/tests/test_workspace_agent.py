@@ -17,6 +17,21 @@ class WorkspaceAgentTest(unittest.TestCase):
     def begin(self):return self.app.workspace_agent.begin('a','整理本地合成群聊及私聊')['run_id']
     def tool(self,run,name,**arguments):return self.app.workspace_agent.tool(run,'a',name,arguments)
 
+    def test_course_lookup_includes_assignment_notices_and_scoped_categories(self):
+        run=self.app.workspace_agent.begin('a','所有课程群有哪些作业？')['run_id']
+        self.ai.save_group('group-b','a',{'category':'班级 / 课程'})
+        result=self.tool(run,'conversations',query='课程群',kind='group')
+        self.assertEqual({row['id'] for row in result['items']},{'group-a','group-b'})
+        self.assertIn('候选',result['scope_note'])
+        self.assertEqual([r['id'] for r in self.tool(run,'conversations',query='班级')['items']],['group-b'])
+
+    def test_batch_search_respects_explicit_conversation_ids(self):
+        run=self.begin()
+        results=self.tool(run,'search_messages',kind='group',conversation_ids=['group-b'])
+        self.assertEqual([group['id'] for group in results['conversations']],['group-b'])
+        self.assertEqual(results['selected_messages'],1)
+        with self.assertRaises(CoreError):self.tool(run,'search_messages',kind='c2c',conversation_ids=['group-b'])
+
     def test_question_scope_blocks_private_and_prior_private_answers(self):
         private=self.app.workspace_agent.begin('a','分析群聊和我私聊')['run_id']
         self.app.workspace_agent.finish(private,'a',{'answer':'私聊独有结果','evidence_ids':[]})

@@ -143,7 +143,7 @@ function extractNtqqDatabaseKey(options = {}) {
     }), true);
     onProgress('正在启动本机密钥助手…');
     const timeout = setTimeout(() => {
-      fail(Object.assign(new Error('两分钟内未取得数据库密钥。请完全退出所有 QQ 进程后重试，并在新出现的 QQ 窗口登录目标账号。'), {
+      fail(Object.assign(new Error('已找到该账号的加密数据库。等待两分钟后仍未取得密钥，本次读取已停止。'), {
         code: 'KEY_EXTRACTION_TIMEOUT',
       }), true);
     }, timeoutMs);
@@ -174,7 +174,7 @@ function extractNtqqDatabaseKey(options = {}) {
       if (settled) return;
       const key = parseExtractedKey(output);
       if (!key) {
-        fail(Object.assign(new Error('未能自动取得该账号的数据库密钥。请完全退出现有 QQ，再点击重试，并在新启动的 QQ 窗口登录目标账号。'), {
+        fail(Object.assign(new Error('已找到该账号的加密数据库，但本次未取得可用密钥，具体原因未知。'), {
           code: 'KEY_EXTRACTION_FAILED',
         }));
         return;

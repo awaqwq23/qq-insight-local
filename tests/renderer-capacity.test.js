@@ -13,7 +13,7 @@ app.whenReady().then(async()=>{
   await js(`renderCapacity({context_tokens:1048576,output_tokens:65536,output_limit_tokens:393216,source:'合成元数据'});`);
   assert.equal(await js(`return $('#model-output').value;`),'65536');
   assert.equal(await js(`return $('#model-output').max;`),'393216');
-  assert.match(await js(`return $('#model-recommendation').textContent;`),/模型侧输出 65,536.*393,216/);
+  assert.match(await js(`return $('#model-recommendation').textContent;`),/每条回复独立上限 16,384.*3000–10000仅为推荐.*393,216/);
   await js(`$('#model-context').value=64000;$('#model-output').value=8192;$('#model-tpm').value=20000;$('#model-protocol').value='responses';await saveModelProfile();`);
   assert.equal(await js(`return qa.saved.modelProfile.limits.context_tokens;`),64000);
   assert.equal(await js(`return qa.saved.modelProfile.protocol;`),'responses');
@@ -35,6 +35,14 @@ app.whenReady().then(async()=>{
   await js(`renderCapacity({context_tokens:32768,test:{input_source:'local-imported',successful_messages:652,successful_input_tokens:27254,reason:'受限验收预算上限',at:'2026-10-13'}});`);
   assert.match(await js(`return $('#model-capacity-status').textContent;`),/分别统计/);
   assert.doesNotMatch(await js(`return $('#model-capacity-status').textContent;`),/1万条合成/);
+  await js(`
+   state.modelCatalog={baseUrl:$('#model-base-url').value,provider:$('#model-provider').value,key:$('#model-api-key').value,capabilities:[{id:'dynamic',limits:{context_tokens:64000,output_limit_tokens:16000,output_tokens:8000,source:'模型接口元数据'}}]};
+   $('#model-id').value='dynamic';await refreshModelLimits();
+  `);
+  assert.equal(await js(`return $('#model-output').max;`),'16000');
+  assert.equal(await js(`return $('#model-context').max;`),'64000');
+  await js(`$('#model-api-key').value='changed';window.qqInsight.modelLimits=async()=>({context_tokens:32768,output_tokens:8192,output_limit_tokens:1000000,output_limit_known:false});await refreshModelLimits();`);
+  assert.equal(await js(`return $('#model-output').max;`),'1000000');
   const cancel=await js(`const waiting=confirmReadingLimit(100,16);const open=$('#capacity-warning').open;$('#capacity-warning-cancel').click();return {open,accepted:await waiting};`);
   assert.deepEqual(cancel,{open:true,accepted:false});
   assert.equal(await js(`const waiting=confirmReadingLimit(100,16);$('#capacity-warning-continue').click();return await waiting;`),true);

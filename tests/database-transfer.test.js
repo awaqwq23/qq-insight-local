@@ -9,6 +9,7 @@ const { registerDatabaseTransfer } = require('../src/desktop/main/database-trans
   let cancel = false;
   const progress = [];
   registerDatabaseTransfer({
+    discoveredSources: new Map([['known-id', { path: 'C:/synthetic/nt_msg.db', requires_decryption: true, account_id: 'source-owner' }]]),
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: {
       showOpenDialog: async () => ({ canceled: cancel, filePaths: ['C:\\synthetic\\renamed.qqdb'] }),
@@ -46,5 +47,11 @@ const { registerDatabaseTransfer } = require('../src/desktop/main/database-trans
   cancel = true;
   assert.equal(await invoke('database:export'), null);
   assert.equal(calls.length, 2);
+  await assert.rejects(invoke('database:select-source', 'C:/arbitrary.db'));
+  const selected = await invoke('database:select-source', 'known-id');
+  assert.equal(selected.accountId, 'source-owner');
+  assert.equal(selected.path, undefined);
+  await invoke('database:import', { token: selected.token, format: selected.format, accountId: 'wrong-account' });
+  assert.equal(calls.at(-1).params.account_id, 'source-owner');
   console.log('database transfer: token binding, scope, key non-persistence, progress, concurrency and cancel passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

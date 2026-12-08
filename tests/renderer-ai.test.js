@@ -13,7 +13,7 @@ app.whenReady().then(async()=>{
    const groups=[{id:'group-a',title:'第一组 · 课程项目',kind:'group',message_count:50},{id:'group-b',title:'读书讨论群',kind:'group'},{id:'private',title:'私聊',kind:'c2c'}];
    state.conversations=groups;
    const base={category:'项目',role:'第一组组长',effective_role:'第一组组长',self_names:'小王',watch_people:['10001'],watch_keywords:['提交'],interests:'实用资料',instructions:'优先通知变更',remember:true,images:false,image_model:'',auto_favorite:false,favorite_daily_limit:10,favorite_storage_mb:200,schedule_minutes:0,schedule_feature:'work',memory_stats:{items:8,people:2}};
-   const items=[{id:'work',name:'工作概要'},{id:'summary',name:'群聊速读'},{id:'reply',name:'沟通分析与回复建议'},{id:'collection',name:'智能收藏推荐'},{id:'watch',name:'特别关心动态'},{id:'profile',name:'群与成员画像 / 记忆'},{id:'identity',name:'我的角色识别',schedulable:false},{id:'style',name:'跨群人物风格 / Prompt',schedulable:false}].map(x=>({...x,prompt:x.name+'的合成 Prompt'}));
+   const items=[{id:'work',name:'工作概要'},{id:'summary',name:'群聊速读'},{id:'reply',name:'沟通分析与回复建议'},{id:'collection',name:'智能收藏推荐'},{id:'watch',name:'特别关心动态'},{id:'profile',name:'群与成员画像 / 记忆',schedulable:false},{id:'identity',name:'我的角色识别',schedulable:false},{id:'style',name:'跨群人物风格 / Prompt',schedulable:false}].map(x=>({...x,prompt:x.name+'的合成 Prompt'}));
    window.qa={calls:[],settings:{'group-a':base,'group-b':{...base,role:'普通成员',effective_role:'普通成员'}},fail:false,slow:false};
    window.qqInsight={rpc:async(method,params={})=>{
     qa.calls.push({method,params});
@@ -43,6 +43,7 @@ app.whenReady().then(async()=>{
    return {privateButtons,groupButtons,features:$('#ai-feature').options.length,prompt:$('#ai-prompt').textContent,globalDigest:!!document.querySelector('[data-view="digest"]'),multiPC:/多电脑|换电脑|跨电脑/.test(document.body.textContent)};
   `);
   assert.equal(initial.privateButtons,3);assert.deepEqual(initial.groupButtons,['AI聊天','记忆与设置','对话记录']);assert.equal(initial.features,8);assert.match(initial.prompt,/工作概要/);assert.equal(initial.globalDigest,false);assert.equal(initial.multiPC,false);assert.equal(await js(`return !!document.querySelector('[data-view="profile"]');`),false);
+  assert.deepEqual(await js(`return [...$('#group-schedule-feature').options].map(option=>option.value);`),['work','summary','reply','collection','watch']);
   await shot('ai-analysis');
   const settings=await js(`await setAITab('settings');$('#group-ai-role').value='课程负责人';$('#group-watch-people').value='10001,10002';await saveGroupSettings({preventDefault(){}});return qa.settings['group-a'];`);
   assert.equal(settings.role,'课程负责人');assert.deepEqual(settings.watch_people,['10001','10002']);await shot('ai-settings');
@@ -52,6 +53,8 @@ app.whenReady().then(async()=>{
   assert.equal(analysis.input.conversation_id,'group-a');assert.equal(analysis.input.options.mode,'incremental');assert.match(analysis.item,/提交课程报告/);assert.equal(analysis.busy,false);await shot('ai-history');
   assert.equal(analysis.input.options.output_chars,1234);assert.equal(analysis.input.options.compression,'strong');
   assert.equal(analysis.input.options.hierarchical,true);
+  const compactHistory=await js(`await loadAIHistory('');return {technical:/技术详情|Token|费用|压缩|分块/.test($('#ai-history-panel').textContent),memoryMoved:!$('#ai-history-panel').querySelector('#ai-memory-list')&&!!$('#ai-settings-panel #ai-memory-list'),jobsHidden:$('#ai-jobs-pagination').hidden,itemsHidden:$('#ai-items-pagination').hidden};`);
+  assert.equal(compactHistory.technical,false);assert.equal(compactHistory.memoryMoved,true);assert.equal(compactHistory.jobsHidden,true);assert.equal(compactHistory.itemsHidden,true);
   assert.equal(await js(`return $('#ai-length').tagName;`),'INPUT');
   assert.equal(await js(`return $('#ai-compression-note').hidden;`),false);
   assert.equal(await js(`const before=qa.calls.filter(x=>x.method==='runAI').length;$('#ai-length').value=0;await startAI();$('#ai-length').value=500;return qa.calls.filter(x=>x.method==='runAI').length===before;`),true);
@@ -71,7 +74,7 @@ app.whenReady().then(async()=>{
   assert.match(retry.failure,/网络失败/);assert.equal(retry.disabled,false);assert.equal(retry.last.job_id,'retry');
   const people=await js(`await openGroupAI('group-a');$('#ai-feature').value='style';renderPrompt();const shown=!$('#ai-person-options').hidden;const before=qa.calls.filter(x=>x.method==='runAI').length;await startAI();const blocked=qa.calls.filter(x=>x.method==='runAI').length===before;$('#ai-person-id').value='10001';$('#ai-person-cross-group').checked=true;await startAI();const input=qa.calls.filter(x=>x.method==='runAI').at(-1).params;await loadAIMemories();const memory=$('#ai-memory-list').textContent;document.querySelector('[data-memory-action=correct]').click();await new Promise(r=>setTimeout(r,40));document.querySelector('[data-delete-job]').click();await new Promise(r=>setTimeout(r,40));return {shown,blocked,input,memory,corrected:qa.calls.some(x=>x.method==='ai.memory.update'),deleted:qa.calls.some(x=>x.method==='ai.history.delete')};`);
   assert.equal(people.shown,true);assert.equal(people.blocked,true);assert.equal(people.input.options.person_id,'10001');assert.equal(people.input.options.cross_group,true);assert.match(people.memory,/短句/);assert.equal(people.corrected,true);assert.equal(people.deleted,true);
-  await js(`$('#ai-memory-list').closest('details').open=true;`);await shot('ai-person-memory');
+  await js(`await setAITab('settings');$('#ai-memory-list').closest('details').open=true;`);await shot('ai-person-memory');
   await js(`await setAITab('analysis');$('#ai-feature').value='style';renderPrompt();`);await shot('ai-person-style');
   const context=await js(`await openMessageContext('m-group-a');return $('.context-target')?.dataset.messageId;`);assert.equal(context,'m-group-a');
   console.log('Group AI renderer passed: group-only role inference, eight functions, cross-group opt-in, memory controls, failure deletion, paged history cards, isolated memory, versions/races, failure/resume and evidence context.');

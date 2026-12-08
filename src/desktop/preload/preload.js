@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('qqInsight', {
   rpc: (method, params) => ipcRenderer.invoke('core:rpc', method, params),
+  selectDatabaseSource: (id) => ipcRenderer.invoke('database:select-source', id),
   pickDatabase: (format) => ipcRenderer.invoke('database:pick', format),
   importDatabase: (input) => ipcRenderer.invoke('database:import', input),
   exportDatabase: (input) => ipcRenderer.invoke('database:export', input),
@@ -12,7 +13,7 @@ contextBridge.exposeInMainWorld('qqInsight', {
   cancelAI: () => ipcRenderer.invoke('ai:cancel'),
   runWorkspaceAgent: input => ipcRenderer.invoke('workspace:run',input),
   pickWorkspaceAttachments: input => ipcRenderer.invoke('workspace:attachments.pick',input),
-  cancelWorkspaceAgent: () => ipcRenderer.invoke('workspace:cancel'),
+  cancelWorkspaceAgent: input => ipcRenderer.invoke('workspace:cancel', input),
   workspaceAgentStatus: () => ipcRenderer.invoke('workspace:status'),
   workspaceArtifact: input => ipcRenderer.invoke('workspace:artifact',input),
   onWorkspaceProgress: listener => {const handler=(_,payload)=>listener(payload);ipcRenderer.on('workspace:progress',handler);return ()=>ipcRenderer.removeListener('workspace:progress',handler);},

@@ -80,15 +80,19 @@ app.whenReady().then(async () => {
       const yellow={text:star.textContent,color:getComputedStyle(star).color,toast:$('#toast').textContent};
       showView('favorites'); await tick();
       const favoritesCount=$('#favorites-list').querySelectorAll('.message-row').length;
+      $('#message-scope').value='account';$('#message-query').value='报告';$('#message-sender').value='合成';
+      await loadMessages();state.messageCursors.push({sent_at:1700000000,id:'return-page'});await loadMessages(1);
       await openMessageContext(target.id); await tick();
       const context={id:$('.context-target')?.dataset.messageId,query:$('#message-query').value,sender:$('#message-sender').value,disabled:$('#message-older').disabled,variants:$('.context-target').textContent.includes('另一电脑')};
+      $('#leave-context').click();await tick();
+      const returned={query:$('#message-query').value,sender:$('#message-sender').value,scope:$('#message-scope').value,page:state.messagePage,cursor:calls.filter(x=>x.method==='message.search').at(-1).params.cursor.id};
       showPinMenu({preventDefault(){},clientX:500,clientY:150},group); $('#pin-menu').click();await tick();
       const pinned=$('.conversation-item').textContent.includes('📌');
       $('#message-page-size').value='60'; $('#save-history-settings').click();await tick();
       const size=state.settings.messagePageSize;
       showView('conversations'); await loadMessages(); await tick();
       document.getAnimations().forEach(animation=>animation.finish()); $('#toast').className='toast';
-      return {initialMenu,visibleActions,exportsHidden,escapeClosed,outsideClosed,aiTabs,switchClosed,secondExport,staleBlocked,accountExport,accountOnly,privateOnly,query,groupButtons,hollow,yellow,favoritesCount,context,pinned,size,rosterCalls};
+      return {initialMenu,visibleActions,exportsHidden,escapeClosed,outsideClosed,aiTabs,switchClosed,secondExport,staleBlocked,accountExport,accountOnly,privateOnly,query,groupButtons,hollow,yellow,favoritesCount,context,returned,pinned,size,rosterCalls};
     })()`);
     assert.deepEqual(result.initialMenu,{closed:true,groups:true,groupExports:false});
     assert.deepEqual(result.visibleActions,['AI聊天','其他功能 ⌄']);
@@ -107,6 +111,7 @@ app.whenReady().then(async () => {
     assert.equal(result.yellow.color,'rgb(247, 191, 58)'); assert.equal(result.yellow.toast,'已加入收藏');
     assert.equal(result.favoritesCount,1);
     assert.deepEqual(result.context,{id:'synthetic-old',query:'',sender:'',disabled:true,variants:false});
+    assert.deepEqual(result.returned,{query:'报告',sender:'合成',scope:'account',page:1,cursor:'return-page'});
     assert.equal(result.pinned,true); assert.equal(result.size,60);
     await new Promise(resolve=>setTimeout(resolve,200));
     fs.writeFileSync(path.join(__dirname,'../build/qa/workspace.png'),(await win.webContents.capturePage()).toPNG());

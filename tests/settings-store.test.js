@@ -48,6 +48,23 @@ function main() {
   assert.equal(migrated.activeModelProfileId, 'openai-default');
   assert.deepEqual(migrated.modelProfiles.map((item) => item.id), ['openai-default', 'anthropic-default']);
   assert.equal(migrated.modelProfiles[0].provider, 'openai');
+  const config={id:'dynamic',name:'Dynamic',provider:'openai-compatible',baseUrl:'https://dynamic.test/v1',model:'model-a',apiKey:'synthetic-dynamic',limits:{context_tokens:1000000,output_tokens:4096,output_limit_tokens:1000000}};
+  fresh.save({modelProfile:config});
+  fresh.recordModelCatalog(config,{capabilities:[{id:'model-a',limits:{context_tokens:64000,output_limit_tokens:16000}}]});
+  const {limitsFor}=require('../src/desktop/main/model-limits');
+  assert.equal(limitsFor(fresh.data.modelProfiles.find(p=>p.id==='dynamic')).output_limit_tokens,16000);
+  assert.equal(limitsFor(storeAt(freshDir).data.modelProfiles.find(p=>p.id==='dynamic')).context_tokens,64000);
+  fresh.save({modelProfile:{...config,limits:{output_tokens:4096,output_limit_tokens:999999}}});
+  assert.equal(limitsFor(fresh.data.modelProfiles.find(p=>p.id==='dynamic')).output_tokens,4096);
+  assert.equal(limitsFor(fresh.data.modelProfiles.find(p=>p.id==='dynamic')).output_limit_tokens,16000);
+  fresh.save({modelProfile:{...config,apiKey:'synthetic-other'}});
+  assert.equal(limitsFor(fresh.data.modelProfiles.find(p=>p.id==='dynamic')).output_limit_tokens,1000000);
+  fresh.save({modelProfile:{...config,model:'model-b'}});
+  assert.equal(limitsFor(fresh.data.modelProfiles.find(p=>p.id==='dynamic')).output_limit_tokens,1000000);
+  fresh.save({modelProfile:{...config,baseUrl:'https://other.test/v1'}});
+  assert.equal(limitsFor(fresh.data.modelProfiles.find(p=>p.id==='dynamic')).output_limit_tokens,1000000);
+  fresh.recordModelCatalog(config,{capabilities:[{id:'model-a',limits:null}]});
+  assert.equal(fresh.withDiscoveredLimits(config).apiLimits,undefined);
   console.log('settings store defaults/migration tests passed');
 }
 

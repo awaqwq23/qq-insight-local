@@ -2,12 +2,33 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {createWorkspaceAgent,registerWorkspaceAgent}=require('../src/desktop/main/workspace-agent');
 const python='C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
 function compressionResponse(input){
- if(!input.request.system.startsWith('先整理聊天记录'))return;
+ if(!input.request.system.startsWith('只整理供后续查阅'))return;
  const p=JSON.parse(input.request.user),groups=new Map();
  for(const row of p.messages){const alias=row[5]?.group,group=p.groups?.[alias]||alias;if(!groups.has(group))groups.set(group,row[0]);}
- return {result:JSON.stringify({summary:'合成压缩上下文，保留会话与发言者来源。',items:[...groups.values()].map(ref=>({title:'合成主题',body:'提交安排和确认，细节需回查原文。',evidence_ids:[ref]})),group_memory:[...groups].map(([cid,ref])=>({conversation_id:cid,body:'合成任务安排与交流。',evaluation:'合成样本有限。',evidence_ids:[ref]}))}),usage:{input_tokens:30,output_tokens:20}};
+ return {result:JSON.stringify({summaries:[...groups.keys()].map(cid=>({conversation_id:cid,summary:'合成任务安排与交流，细节需回查原文。'}))}),usage:{input_tokens:30,output_tokens:20}};
 }
 async function main(){
+ for(const profile of [null,{id:'tiny',model:'synthetic',provider:'openai-compatible',baseUrl:'https://example.test/v1',limits:{context_tokens:1024,output_tokens:512,basis:'manual'}}]){
+  const calls=[];let modelCalls=0,rosterQuery=true;
+  const result={status:'completed',session_id:'roster-chat',answer:'已核对本地群名片。',steps:[{name:'student_cards',member_count:3,batches:1}],artifacts:[]};
+  const local=createWorkspaceAgent({settings:()=>({data:{activeAccountId:'synthetic',modelProfiles:profile?[profile]:[],activeModelProfileId:profile?.id},getModelApiKey:()=>{assert.equal(rosterQuery,false,'local roster skips key access');return '';}}),generateImpl:async()=>{modelCalls++;throw new Error('local roster must not call a model');},rpc:async(method,params)=>{
+   calls.push({method,params});
+   if(method==='workspace.begin')return {run_id:'roster-run',session_id:'roster-chat',student_card_query:rosterQuery};
+   if(method==='workspace.student_cards')return result;
+   if(method==='workspace.finish')return {};
+   throw new Error('Unexpected RPC '+method);
+  }});
+  assert.equal(await local.run({account_id:'synthetic',session_id:'roster-chat',question:'查看本地群名片名单'}),result);
+  assert.equal(modelCalls,0);
+  assert.deepEqual(calls.map(call=>call.method),['workspace.begin','workspace.student_cards']);
+  assert.deepEqual(calls[1].params,{run_id:'roster-run',account_id:'synthetic'});
+  await assert.rejects(local.run({account_id:'foreign',question:'查看本地群名片名单'}),/当前账号/);
+  assert.equal(calls.length,2,'account validation runs before local RPCs');
+  rosterQuery=false;
+  await assert.rejects(local.run({account_id:'synthetic',question:'普通问答'}),/保存可用的逻辑分析模型/);
+  assert.equal(modelCalls,0);
+  assert.equal(calls.at(-1).method,'workspace.finish','ordinary missing-model failures are persisted');
+ }
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-agent-'));const seeded=cp.spawnSync(python,['tests/workspace-fixture.py',dir,'--autonomy'],{encoding:'utf8',windowsHide:true});assert.equal(seeded.status,0,seeded.stderr);
  const core=cp.spawn(python,['src/core/assistant_core.py','--data-dir',dir],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let id=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message),{code:r.error.code})):p.resolve(r.result);});
@@ -52,7 +73,7 @@ async function main(){
   let qaCalls=0;
   const qaQuestion='给我提取今天我请别人提问后，私聊中对方的问题和我的回答，原封不动做成md文件';
   const qaController=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
-   assert.ok(!input.request.system.startsWith('先整理聊天记录'),'short conversations must not invoke the compression model');
+   assert.ok(!input.request.system.startsWith('只整理供后续查阅'),'short conversations must not invoke the compression model');
    qaCalls++;const p=JSON.parse(input.request.user),read=p.steps.find(s=>s.tool==='search_messages'),exported=p.steps.find(s=>s.tool==='export_messages');
    assert.equal(p.task.request,qaQuestion);assert.equal(p.source_scope.conversations,4);assert.equal(read.result.messages.length,11);
    assert.equal(read.result.short_context,true);assert.equal(read.result.summaries.length,0);
@@ -136,6 +157,37 @@ async function main(){
   assert.equal((await rpc('workspace.chat.get',{account_id:'synthetic',session_id:first.session_id})).branches.length,2);
   await dialog.run({account_id:'synthetic',question:'另起一题'});
   await assert.rejects(controller.run({account_id:'other',question:'工作'}),/当前账号/);
+  let parallelWaiters=[];
+  const parallel=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:input=>{
+   const p=JSON.parse(input.request.user);
+   return new Promise(resolve=>parallelWaiters.push(()=>resolve({result:JSON.stringify({action:'finish',answer:'并发回复：'+p.question}),usage:{input_tokens:20,output_tokens:10}})));
+  }});
+  const parallelA=(await rpc('workspace.chat.create',{account_id:'synthetic'})).id,parallelB=(await rpc('workspace.chat.create',{account_id:'synthetic'})).id;
+  const parallelARun=parallel.run({account_id:'synthetic',session_id:parallelA,question:'并发一'});
+  const parallelBRun=parallel.run({account_id:'synthetic',session_id:parallelB,question:'并发二'});
+  for(let i=0;i<150&&parallelWaiters.length<2;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(parallelWaiters.length,2,'different conversations must reach the model at the same time');
+  assert.equal(parallel.status().active_count,2);
+  for(const release of parallelWaiters.splice(0))release();
+  await Promise.all([parallelARun,parallelBRun]);
+  assert.equal(parallel.status().running,false);
+  let serialOrder=[],releaseFirst;
+  const serialGate=new Promise(resolve=>{releaseFirst=resolve;});
+  const serial=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
+   const p=JSON.parse(input.request.user);serialOrder.push(p.question);
+   if(p.question==='排队一')await serialGate;
+   return {result:JSON.stringify({action:'finish',answer:'队列回复：'+p.question}),usage:{input_tokens:20,output_tokens:10}};
+  }});
+  const serialSession=(await rpc('workspace.chat.create',{account_id:'synthetic'})).id;
+  const serialFirst=serial.run({account_id:'synthetic',session_id:serialSession,question:'排队一'});
+  for(let i=0;i<100&&!serialOrder.includes('排队一');i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(serialOrder,['排队一']);
+  const serialSecond=serial.run({account_id:'synthetic',session_id:serialSession,question:'排队二'});
+  await new Promise(resolve=>setTimeout(resolve,80));
+  assert.deepEqual(serialOrder,['排队一'],'the same conversation must wait instead of failing');
+  assert.equal(serial.status().active_count,1);assert.equal(serial.status().queued_count,1);
+  releaseFirst();await Promise.all([serialFirst,serialSecond]);
+  assert.deepEqual(serialOrder,['排队一','排队二']);
   let repairStep=0;
   const repair=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
    const compressed=compressionResponse(input);if(compressed)return compressed;
@@ -163,13 +215,68 @@ async function main(){
    return {result:JSON.stringify({action:'finish',answer:'这是合成软件说明。',evidence_ids:[]}),usage:{input_tokens:20,output_tokens:10}};
   }});
   assert.equal((await liveOutput.run({account_id:'synthetic',question:'介绍软件功能'})).status,'completed');
-  assert.deepEqual(liveOutputs,[65536,131072],'next Agent request follows the saved output, not the initial profile snapshot');
+  assert.deepEqual(liveOutputs,[16384,16384],'historical large settings never exceed the application output cap');
   profile.limits.output_tokens=131072;
   const fitsLargeOutput=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
-   assert.equal(input.request.max_tokens,131072);
+   assert.equal(input.request.max_tokens,16384);
    return {result:JSON.stringify({action:'finish',answer:'合成大输出容量检查通过。',evidence_ids:[]}),usage:{input_tokens:20,output_tokens:10}};
   }});
   assert.equal((await fitsLargeOutput.run({account_id:'synthetic',question:'说明本地软件功能'})).status,'completed','output reservation is not counted twice against the input limit');
+  const replyLimits=[];
+  const followups=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
+   replyLimits.push(input.request.max_tokens);
+   return {result:JSON.stringify({action:'finish',answer:'合成连续回答。'}),usage:{input_tokens:20,output_tokens:12000}};
+  }});
+  const firstReply=await followups.run({account_id:'synthetic',question:'说明软件功能'});
+  const secondReply=await followups.run({account_id:'synthetic',session_id:firstReply.session_id,question:'继续说明这个软件'});
+  assert.equal(secondReply.session_id,firstReply.session_id);
+  assert.notEqual(secondReply.run_id,firstReply.run_id);
+  assert.deepEqual(replyLimits,[16384,16384],'two replies in one dialogue each get a fresh allowance even after reporting 12000 output tokens');
+  const firstUsage=await rpc('ai.usage.list',{job_id:firstReply.run_id,account_id:'synthetic'});
+  const secondUsage=await rpc('ai.usage.list',{job_id:secondReply.run_id,account_id:'synthetic'});
+  assert.equal([...firstUsage.items,...secondUsage.items].reduce((sum,call)=>sum+call.output_tokens,0),24000,'a dialogue can legitimately exceed 16384 cumulative output tokens');
+  {
+   let modelCalls=0;
+   const scoped=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async ({request})=>{
+    modelCalls++;
+    const material=JSON.parse(request.user);
+    if(material.records){
+     assert.ok(material.records.every(row=>['刚才接口清单截止改为周一中午，不是周日。','请资料整理人负责周日晚18:00前整理测试报告。','先确认范围，再整理。周日18:00前我提交接口清单。'].includes(row[4])));
+     return {result:'作业线索核对。',usage:{input_tokens:50,output_tokens:8}};
+    }
+    return {result:JSON.stringify({facts:'双方有交流',interpretation:'语气平和',uncertainty:'无法确定感情',references:material.pages.flat().slice(0,2).map(row=>row[0])}),usage:{input_tokens:50,output_tokens:10}};
+   }});
+   const ask=(question,session_id='')=>scoped.run({account_id:'synthetic',question,session_id});
+   const unclear=await ask('他那天对我是什么态度？');
+   assert.equal(unclear.status,'needs_input');assert.equal(modelCalls,0);
+   const privateDay=await ask('合成小林，今天。',unclear.session_id);
+   assert.equal(privateDay.status,'completed');assert.match(privateDay.answer,/没事呀/);
+   assert.equal(modelCalls,1);
+   const moved=await ask('还是这个人，改看 2010-01-02。对方当天的态度怎么样？',unclear.session_id);
+   assert.match(moved.answer,/没有已导入/);assert.equal(modelCalls,1);
+   const group=await ask('那个群交报告的截止时间呢？',unclear.session_id);
+   assert.equal(group.status,'needs_input');assert.match(group.answer,/群/);
+   const answer=await ask('合成工作项目群，今天',unclear.session_id);
+   assert.equal(answer.status,'completed');assert.equal(modelCalls,2);
+   const count=await ask('同一个群同一天一共多少条聊天消息？',unclear.session_id);
+   assert.match(count.answer,/共有 5 条/);
+   const rare=await ask('同群同日，有没有提过“罕见词”？请给准确条数。',unclear.session_id);
+   assert.match(rare.answer,/共 0 条/);
+   const changed=await ask('换成「合成兴趣群」，查今天含“好呀”二字的全部原文和时间。',unclear.session_id);
+   assert.match(changed.answer,/共 1 条/);assert.match(changed.answer,/哈哈，好呀/);assert.doesNotMatch(changed.answer,/清单/);
+   const latest=await ask('同群同日，最后一条消息是几点？',unclear.session_id);
+   assert.match(latest.answer,/最后一条消息时间/);assert.equal(modelCalls,2);
+   const lastOwn=await ask('今天我和「合成小林」的私聊，我最后发消息是几点几分？之后对方还发过消息吗？');
+   assert.match(lastOwn.answer,/此后未见对方再发/);
+   const exported=await ask('把刚才这个人当天的私聊按时间顺序原封不动导出为 Markdown 文件。',lastOwn.session_id);
+   assert.equal(exported.artifacts.length,1);assert.equal(modelCalls,2);
+   const style=await ask('只看我和「合成小林」今天的私聊，说话方式是什么样的？结合原话。');
+   assert.match(style.answer,/表达习惯/);assert.match(style.answer,/没事呀/);assert.equal(modelCalls,3);
+   const exam=await ask('查「合成工作项目群」最近七天的考试通知，最多举两条原话。');
+   assert.match(exam.answer,/列出 0 条/);assert.equal(modelCalls,3);
+   const verbatim=await ask('查「合成工作项目群」今天含“截止”的消息，只要条数、原文和时分。');
+   assert.match(verbatim.answer,/共 1 条/);assert.match(verbatim.answer,/改为周一中午/);assert.equal(modelCalls,3);
+  }
   console.log('Workspace agent passed: real core tools for Markdown, ordered XLSX, group+private style, group memory, event summary, pixel inspection/favorite, account boundary, ledger, errors and cancellation; synthetic model only.');
  }finally{core.stdin.end();await new Promise(resolve=>core.on('exit',resolve));assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir())+path.sep));fs.rmSync(dir,{recursive:true,force:true});}
 }

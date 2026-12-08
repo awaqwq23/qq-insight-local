@@ -74,6 +74,7 @@ def pack(messages,mode,columns=False):
         row={'id':alias,'time':local.isoformat(timespec='minutes'),'sender':person,'text':reduced}
         if message.get('conversation_id'):row['group']=message['conversation_id']
         if message.get('direction')=='outgoing':row['self']=True
+        elif message.get('direction')!='incoming':row['direction']=message.get('direction') or 'unknown'
         if media:row['media']=media
         if replies:
             # Preserve quotation attribution and numbers, but bound large embedded quoted bodies.

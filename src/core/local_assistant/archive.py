@@ -318,6 +318,14 @@ def import_database(storage, path, progress):
                             mapped=conv_map.get(fixed,fixed);owner=target.execute('SELECT account_id FROM conversations WHERE id=?',(mapped,)).fetchone()
                             if not owner or owner[0]!=row['account_id']:raise TransferError('ARCHIVE_INVALID','工作区固定会话越出账号。')
                             context['conversation_id']=mapped
+                        for field in ('lookup','pending_lookup'):
+                            lookup=context.get(field)
+                            if lookup and lookup.get('id'):
+                                cid=conv_map.get(lookup['id'],lookup['id'])
+                                owner=target.execute('SELECT kind,account_id FROM conversations WHERE id=?',(cid,)).fetchone()
+                                if not owner or owner[1]!=row['account_id'] or (fixed and cid!=context['conversation_id']) or (lookup.get('kind') and lookup['kind']!=owner[0]):
+                                    raise TransferError('ARCHIVE_INVALID','查询会话的归属无效。')
+                                lookup['id']=cid
                         for key,value in context.get('hashes',{}).items():
                             mapped=mappings.get(key,key);owner=target.execute('SELECT account_id,conversation_id FROM messages WHERE id=?',(mapped,)).fetchone()
                             if not owner or owner[0]!=row['account_id']:raise TransferError('ARCHIVE_INVALID','工作区上下文越出账号。')

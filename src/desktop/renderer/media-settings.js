@@ -14,7 +14,7 @@ function renderMediaSettings(){
  }).join('');
  for(const kind of ['vision','speech']){const p=state.settings?.mediaProfiles?.[kind]||{};mediaField(kind,'provider').value=p.provider==='anthropic'?'anthropic':'openai-compatible';if(kind==='speech')mediaField(kind,'protocol').value=p.protocol||'qwen-asr';}
  wrapper.querySelectorAll('[data-media-form]').forEach(form=>form.addEventListener('submit',event=>{event.preventDefault();saveMedia(form.dataset.mediaForm).catch(error=>toast(errorMessage(error),'error')); }));
- wrapper.querySelectorAll('[data-media-copy]').forEach(button=>button.addEventListener('click',async()=>{try{state.settings=await window.qqInsight.saveSettings({mediaProfile:{kind:button.dataset.mediaCopy,copyTextProfile:true}});renderMediaSettings();toast('已复制到独立配置，可继续选择模型');}catch(error){toast(errorMessage(error),'error');}}));
+ wrapper.querySelectorAll('[data-media-copy]').forEach(button=>button.addEventListener('click',async()=>{try{adoptSettings(await window.qqInsight.saveSettings({mediaProfile:{kind:button.dataset.mediaCopy,copyTextProfile:true}}));renderMediaSettings();toast('已复制到独立配置，可继续选择模型');}catch(error){toast(errorMessage(error),'error');}}));
  wrapper.querySelectorAll('[data-media-discover]').forEach(button=>button.addEventListener('click',()=>discoverMedia(button.dataset.mediaDiscover)));
  wrapper.querySelectorAll('[data-media-test]').forEach(button=>button.addEventListener('click',()=>testMediaModel(button.dataset.mediaTest)));
  wrapper.querySelectorAll('[data-media-select]').forEach(button=>button.addEventListener('click',()=>{const kind=button.dataset.mediaSelect;const id=mediaField(kind,'candidates').value;mediaField(kind,'model').value=id;const metadata=mediaUI.catalogs[kind].capabilities?.find(item=>item.id===id);if(kind==='speech'&&metadata)mediaField(kind,'protocol').value=metadata.speech_protocol;}));
@@ -25,7 +25,7 @@ function renderMediaSettings(){
 }
 async function saveMedia(kind,notify=true){
  const input={kind,provider:mediaField(kind,'provider').value,baseUrl:mediaField(kind,'url').value,model:mediaField(kind,'model').value,apiKey:mediaField(kind,'key').value,protocol:kind==='speech'?mediaField(kind,'protocol').value:'chat'};
- state.settings=await window.qqInsight.saveSettings({mediaProfile:input});mediaField(kind,'key').value='';mediaField(kind,'key').placeholder='已安全保存，留空保持原密钥';hideSettingKeys();updateAPISettingsSummary();
+ adoptSettings(await window.qqInsight.saveSettings({mediaProfile:input}));mediaField(kind,'key').value='';mediaField(kind,'key').placeholder='已安全保存，留空保持原密钥';hideSettingKeys();updateAPISettingsSummary();
  if(notify){mediaField(kind,'status').textContent='配置已保存，请测试当前模型能力。';toast('独立模型配置已保存');}await loadOfficialPrices();
 }
 async function discoverMedia(kind){
@@ -40,7 +40,7 @@ function renderMediaCandidates(kind){
 }
 async function testMediaModel(kind){
  if(mediaUI.busy[kind])return;mediaUI.busy[kind]=true;const button=document.querySelector(`[data-media-test="${kind}"]`);button.disabled=true;
- try{await saveMedia(kind,false);mediaField(kind,'status').textContent='正在发送合成样本，检验真实识别结果…';const result=await window.qqInsight.testMediaModel(kind);state.settings=result.settings;mediaField(kind,'status').textContent=result.message;await loadUsage();}catch(error){mediaField(kind,'status').textContent=errorMessage(error);await loadUsage();}finally{button.disabled=false;mediaUI.busy[kind]=false;}
+ try{await saveMedia(kind,false);mediaField(kind,'status').textContent='正在发送合成样本，检验真实识别结果…';const result=await window.qqInsight.testMediaModel(kind);adoptSettings(result.settings);mediaField(kind,'status').textContent=result.message;await loadUsage();}catch(error){mediaField(kind,'status').textContent=errorMessage(error);await loadUsage();}finally{button.disabled=false;mediaUI.busy[kind]=false;}
 }
 function priceDescription(price){return price?`官方价估算 · ${price.provider} / ${price.region} · ${price.unit==='second'?price.second_price+' '+price.currency+'/秒':price.input_price+' / '+price.output_price+' '+price.currency+'/百万输入/输出Token'+(price.cached_input_price!=null?' · 缓存读取 '+price.cached_input_price:'')+(price.cache_write_price!=null?' · 缓存写入 '+price.cache_write_price:'')+(price.time_schedule?' · '+(price.time_band||(price.time_schedule==='deepseek_beijing'?'北京工作日9–12、14–18点高峰，周末及假期闲时':'北京8–22点忙时'))+'；闲时输入 '+price.off_peak.input_price+' / 输出 '+price.off_peak.output_price:'')+(price.long_context?' · 输入超过 '+formatNumber(price.long_context.threshold)+' Token整次采用长上下文价'+(price.context_band?'（本次'+price.context_band+'）':''):'')} · 核验 ${price.verified_at}${price.reestimated_at?' · 历史记录按此快照补算':''}\n${price.source}${price.reference_only?'\n按模型官方价估算，非服务商实际账单。':''}`:'尚未核实该模型的官方价格；费用显示未知，Token 用量仍会记录。';}
 async function loadOfficialPrices(){try{const prices=await window.qqInsight.officialPrices();for(const kind of ['text','vision','speech']){const node=$(`#${kind==='text'?'official-text-price':'media-'+kind+'-price'}`);if(node)node.textContent=priceDescription(prices[kind]);}}catch{}}

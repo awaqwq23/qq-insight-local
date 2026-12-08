@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const {createHash}=require('node:crypto');
 const { configurationFingerprint } = require('./model-capabilities');
-const {limitsFor,validateLimits}=require('./model-limits');
+const {limitsFor,validateLimits,metadataLimits}=require('./model-limits');
 
 const DEFAULTS = {
   version: 3,
@@ -59,6 +60,29 @@ class SettingsStore {
     this.safeStorage = safeStorage;
     this.file = path.join(app.getPath('userData'), 'settings.json');
     this.data = this.load();
+    this.data.modelProfiles=this.data.modelProfiles.map(profile=>this.withDiscoveredLimits(profile));
+  }
+
+  catalogKey(profile) {
+    const apiKey=profile.apiKey||this.decrypt(profile.apiKeyEncrypted||'');
+    return createHash('sha256').update(JSON.stringify([profile.provider,String(profile.baseUrl||'').trim().replace(/\/+$/,''),apiKey])).digest('hex');
+  }
+
+  withDiscoveredLimits(profile) {
+    const {apiLimits,...clean}=profile;
+    const catalog=this.data.modelCatalogs?.[this.catalogKey(profile)];
+    const limits=catalog?.find(item=>item.id===profile.model)?.limits;
+    return limits?{...clean,apiLimits:limits}:clean;
+  }
+
+  recordModelCatalog(profile,result) {
+    const key=this.catalogKey(profile);
+    this.data.modelCatalogs={...this.data.modelCatalogs,[key]:(result.capabilities||[]).flatMap(item=>{
+      const limits=metadataLimits({context_length:item.limits?.context_tokens,max_output_tokens:item.limits?.output_limit_tokens});
+      return limits?[{id:item.id,limits}]:[];
+    })};
+    this.data.modelProfiles=this.data.modelProfiles.map(item=>this.withDiscoveredLimits(item));
+    this.persist();
   }
 
   load() {
@@ -112,6 +136,29 @@ class SettingsStore {
     };
   }
 
+  modelProfileForSave(raw) {
+  const id = raw.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || `profile-${Date.now()}`;
+  const existing = this.data.modelProfiles.find((item) => item.id === id) || {};
+  const profile = {
+    ...existing,
+    id,
+    name: String(raw.name || '未命名配置').trim().slice(0, 80),
+    provider: String(raw.provider || 'openai-compatible').slice(0, 40),
+    baseUrl: this.validateBaseUrl(raw.baseUrl),
+    model: String(raw.model || '').trim().slice(0, 160),
+    protocol:raw.protocol===undefined?(existing.protocol||'chat'):raw.protocol,
+  };
+  if(!['chat','responses'].includes(profile.protocol))throw new Error('文字模型协议无效。');
+  if (raw.clearApiKey) profile.apiKeyEncrypted = '';
+  if (typeof raw.apiKey === 'string' && raw.apiKey.length) profile.apiKeyEncrypted = this.encrypt(raw.apiKey);
+  if(configurationFingerprint(existing)!==configurationFingerprint(profile))delete profile.limits;
+  if(raw.limits)profile.limits={...profile.limits,...validateLimits(raw.limits)};
+  const resolved=this.withDiscoveredLimits(profile);
+  delete profile.apiLimits;
+  if(resolved.apiLimits)profile.apiLimits=resolved.apiLimits;
+    return profile;
+  }
+
   save(input = {}) {
     if(input.mediaProfile) this.saveMediaProfile(input.mediaProfile);
     if (input.messagePageSize !== undefined) {
@@ -135,23 +182,8 @@ class SettingsStore {
     }
 
     if (input.modelProfile && typeof input.modelProfile.id === 'string') {
-      const raw = input.modelProfile;
-      const id = raw.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || `profile-${Date.now()}`;
-      const existing = this.data.modelProfiles.find((item) => item.id === id) || {};
-      const profile = {
-        ...existing,
-        id,
-        name: String(raw.name || '未命名配置').trim().slice(0, 80),
-        provider: String(raw.provider || 'openai-compatible').slice(0, 40),
-        baseUrl: this.validateBaseUrl(raw.baseUrl),
-        model: String(raw.model || '').trim().slice(0, 160),
-        protocol:raw.protocol===undefined?(existing.protocol||'chat'):raw.protocol,
-      };
-      if(!['chat','responses'].includes(profile.protocol))throw new Error('文字模型协议无效。');
-      if (raw.clearApiKey) profile.apiKeyEncrypted = '';
-      if (typeof raw.apiKey === 'string' && raw.apiKey.length) profile.apiKeyEncrypted = this.encrypt(raw.apiKey);
-      if(configurationFingerprint(existing)!==configurationFingerprint(profile))delete profile.limits;
-      if(raw.limits)profile.limits={...profile.limits,...validateLimits(raw.limits)};
+      const profile=this.modelProfileForSave(input.modelProfile);
+      const id=profile.id;
       const index = this.data.modelProfiles.findIndex((item) => item.id === id);
       if (index >= 0) this.data.modelProfiles[index] = profile;
       else this.data.modelProfiles.push(profile);

@@ -1,4 +1,4 @@
-function incomplete(usage){return Object.assign(new Error('模型流式输出未完整结束，保留已完成分块；请检查输出额度或重试。'),{code:'MODEL_INCOMPLETE',usage});}
+function incomplete(usage){return Object.assign(new Error('模型数据流在收到终止事件前结束，分析未完成。'),{code:'MODEL_INCOMPLETE',usage});}
 async function readResponses(response,signal){
  if(!/text\/event-stream/i.test(response.headers?.get('content-type')||'')){
   const text=await response.text();if(Buffer.byteLength(text)>4*1024*1024)throw Object.assign(new Error('模型输出过大。'),{code:'MODEL_RESPONSE_TOO_LARGE'});

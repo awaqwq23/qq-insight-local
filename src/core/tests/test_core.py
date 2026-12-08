@@ -139,7 +139,11 @@ class CoreTest(unittest.TestCase):
             self.make_plain_database(first / "nt_msg_plain.db", 1700000000)
             self.make_plain_database(second / "nt_msg_plain.db", 1700000001)
             service = AssistantService(root / "data")
-            discovered = service.discover_sources(extra_roots=[str(root)])
+            (second / "nt_msg.db").write_bytes(b"x" * 2048)
+            discovered = service.discover_sources(documents_dir=str(root))
+            local = [item for item in discovered["items"] if Path(item["path"]).is_relative_to(root.resolve())]
+            self.assertCountEqual([(item["account_id"], item["manual_unlock"]) for item in local],
+                                  [("qq-123456", False), ("qq-654321", False), ("qq-654321", True)])
             discovered_ids = {item["account_id"] for item in discovered["items"]}
             self.assertTrue({"qq-123456", "qq-654321"}.issubset(discovered_ids))
             service.import_snapshot(str(first / "nt_msg_plain.db"), "qq-123456", "QQ 123456")

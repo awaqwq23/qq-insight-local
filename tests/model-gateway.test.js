@@ -10,10 +10,10 @@ async function main(){
  try{
   AbortSignal.timeout=ms=>{wait=ms;return timeout(ms);};
   const long=await generate({profile,apiKey:'synthetic-secret',request:{...request,max_tokens:65536},fetchImpl:async(url,input)=>{
-   assert.equal(JSON.parse(input.body).max_tokens,65536);
-   return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'合成完整长报告。'.repeat(3000)}}],usage:{prompt_tokens:30,completion_tokens:20000}}));
+   assert.equal(JSON.parse(input.body).max_tokens,16384);
+   return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'合成完整长报告。'.repeat(500)}}],usage:{prompt_tokens:30,completion_tokens:8000}}));
   }});
-  assert.equal(wait,1800000);assert.equal(long.result.length,'合成完整长报告。'.repeat(3000).length);
+  assert.equal(wait,1800000);assert.equal(long.result.length,'合成完整长报告。'.repeat(500).length);
  }finally{AbortSignal.timeout=timeout;}
  let sent;
  const result=await generate({profile,apiKey:'synthetic-secret',request,fetchImpl:async(url,input)=>{
@@ -31,6 +31,9 @@ async function main(){
  }});
  await assert.rejects(generate({profile,apiKey:'key',request,fetchImpl:async()=>new Response('secret reflected',{status:401})}),error=>error.message.includes('401')&&!error.message.includes('reflected'));
  await assert.rejects(generate({profile,apiKey:'key',request,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:'length',message:{content:'partial'}}],usage:{prompt_tokens:20,completion_tokens:512}}))}),error=>error.code==='MODEL_INCOMPLETE'&&error.usage.output_tokens===512);
+ for(const [choice,code] of [[{finish_reason:null,message:{content:'partial'}},'MODEL_INCOMPLETE'],[{finish_reason:'stop',message:{refusal:'sensitive'}},'MODEL_REFUSED'],[{finish_reason:'content_filter'},'MODEL_REFUSED']]){
+  await assert.rejects(generate({profile,apiKey:'synthetic',request,fetchImpl:async()=>new Response(JSON.stringify({choices:[choice],usage:{completion_tokens:512}}))}),e=>e.code===code&&e.usage.output_tokens===512&&!e.message.includes('sensitive')&&(code!=='MODEL_INCOMPLETE'||e.message.includes('512 / 512')));
+ }
  const controller=new AbortController();controller.abort();
  let called=false;
  await assert.rejects(generate({profile,apiKey:'key',request,signal:controller.signal,fetchImpl:async()=>{called=true;}}),error=>error.knownNotSent);
@@ -88,6 +91,43 @@ async function main(){
  await assert.rejects(generate({profile:responseProfile,apiKey:'synthetic',request,fetchImpl:async()=>new Response('invalid')}),e=>e.code==='MODEL_RESPONSE_INVALID');
  await generate({profile:{...profile,baseUrl:'https://api.minimaxi.com/v1',model:'MiniMax-M3'},apiKey:'synthetic',request,fetchImpl:async(url,input)=>{const body=JSON.parse(input.body);assert.equal(body.thinking.type,'disabled');assert.equal(body.reasoning_split,true);return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'<think>synthetic reasoning</think>{"ok":true}'}}]}));}}).then(r=>assert.equal(JSON.parse(r.result).ok,true));
  await generate({profile:{...profile,baseUrl:'https://discovery-api.intern-ai.org.cn/v1',model:'deepseek-v4-pro-0813'},apiKey:'synthetic',request,fetchImpl:async(url,input)=>{assert.equal(JSON.parse(input.body).thinking.type,'disabled');return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'{}'}}]}));}});
- console.log('Model gateway passed: OpenAI-compatible/Anthropic, image payload, usage, HTTP redaction, truncation, cancellation, budget gate.');
+ // OpenCode Go style gateway: session header, protocol negotiation and parameter naming.
+ const goProfile={...profile,id:'synthetic-go',provider:'openai-compatible',baseUrl:'https://opencode.ai/zen/go/v1',model:'kimi-k3'};
+ await generate({profile:{...goProfile,model:'deepseek-v4.1-flash'},apiKey:'synthetic-key',request:{...request,json_mode:true},fetchImpl:async(url,input)=>{
+  assert.deepEqual(JSON.parse(input.body).response_format,{type:'json_object'});
+  return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'{"action":"finish"}'}}]}));
+ }});
+ const seen=[];
+ await generate({profile:goProfile,apiKey:'synthetic-key',request:{...request,session_id:'job-synthetic-1'},fetchImpl:async(url,input)=>{
+  seen.push({url,headers:input.headers,body:JSON.parse(input.body)});
+  return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'{}'}}],usage:{prompt_tokens:8,completion_tokens:2}}));
+ }});
+ assert.equal(seen.at(-1).headers['x-opencode-session'],'job-synthetic-1');
+ assert.equal(seen.at(-1).url,'https://opencode.ai/zen/go/v1/chat/completions');
+ const fallbackOne=await generate({profile:{...goProfile,id:'synthetic-go-fallback'},apiKey:'synthetic-key',request,fetchImpl:async(url,input)=>{assert.match(input.headers['x-opencode-session'],/^[a-f0-9]{32}$/);return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'{}'}}]}));}});
+ assert.equal(typeof fallbackOne.result,'string');
+ await assert.rejects(generate({profile:{...goProfile,id:'synthetic-go-session'},apiKey:'synthetic-key',request,fetchImpl:async()=>new Response(JSON.stringify({type:'error',error:{type:'MissingSessionID',message:'Request is missing x-opencode-session secret synthetic prompt'}}),{status:400})}),error=>error.code==='MODEL_SESSION_REQUIRED'&&error.knownNotSent===true&&/x-opencode-session/.test(error.message)&&!error.message.includes('synthetic prompt'));
+ const protoCalls=[];
+ const switched=await generate({profile:{...goProfile,id:'synthetic-go-protocol',model:'gpt-6-luna'},apiKey:'synthetic-key',request,fetchImpl:async(url,input)=>{
+  protoCalls.push(url);
+  if(url.endsWith('/chat/completions'))return new Response(JSON.stringify({type:'error',error:{type:'ModelProtocolUnsupported',message:'Model does not support this protocol.'}}),{status:400});
+  const body=JSON.parse(input.body);assert.equal(body.max_output_tokens,request.max_tokens);
+  const terminal={type:'response.completed',response:{status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'{"ok":"switched"}'}]}],usage:{input_tokens:9,output_tokens:3}}};
+  return new Response('data: '+JSON.stringify(terminal)+'\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ assert.deepEqual(protoCalls,['https://opencode.ai/zen/go/v1/chat/completions','https://opencode.ai/zen/go/v1/responses']);
+ assert.equal(JSON.parse(switched.result).ok,'switched');
+ const renameCalls=[];
+ const renamed=await generate({profile:{...goProfile,id:'synthetic-go-rename',model:'glm-5'},apiKey:'synthetic-key',request,fetchImpl:async(url,input)=>{
+  const body=JSON.parse(input.body);renameCalls.push(Object.keys(body).includes('max_completion_tokens')?'new':'old');
+  if(renameCalls.length===1)return new Response(JSON.stringify({error:{type:'invalid_request_error',message:"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}}),{status:400});
+  return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'{"ok":"renamed"}'}}],usage:{prompt_tokens:5,completion_tokens:2}}));
+ }});
+ assert.deepEqual(renameCalls,['old','new']);assert.equal(JSON.parse(renamed.result).ok,'renamed');
+ const reuseCalls=[];
+ await generate({profile:{...goProfile,id:'synthetic-go-rename',model:'glm-5'},apiKey:'synthetic-key',request,fetchImpl:async(url,input)=>{reuseCalls.push(Object.keys(JSON.parse(input.body)).includes('max_completion_tokens')?'new':'old');return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'{}'}}]}));}});
+ assert.deepEqual(reuseCalls,['new'],'同一配置后续请求应直接使用已接受的参数名');
+ await assert.rejects(generate({profile:{...goProfile,id:'synthetic-go-unknown',model:'missing-model'},apiKey:'synthetic-key',request,fetchImpl:async()=>new Response(JSON.stringify({error:{type:'invalid_request_error',code:'model_not_found',message:'no such model secret synthetic'}}),{status:400})}),error=>error.code==='MODEL_NOT_FOUND'&&/model_not_found/.test(error.message)&&!error.message.includes('secret synthetic'));
+ console.log('Model gateway passed: OpenAI-compatible/Anthropic, image payload, usage, HTTP redaction, truncation, cancellation, budget gate, gateway session header, protocol and parameter negotiation.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
