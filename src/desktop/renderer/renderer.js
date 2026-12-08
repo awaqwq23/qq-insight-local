@@ -289,7 +289,7 @@ function renderSources() {
     return;
   }
   container.innerHTML = state.sources.length
-    ? state.sources.map((source) => `<button class="source-item ${state.settings?.activeAccountId === source.account_id ? 'selected' : ''}" data-source-id="${source.id}" data-account-id="${escapeHtml(source.account_id)}" title="${escapeHtml(source.account_label)}" aria-label="${escapeHtml(source.account_label)}"><span class="source-icon">${source.source_kind === 'plaintext' ? '✓' : '🔒'}</span><span><strong>${escapeHtml(source.account_label)}</strong><small>${source.source_kind === 'plaintext' ? '明文快照，可直接导入' : '加密数据库，确认风险后自动取钥'} · ${formatNumber(Math.round(source.size / 1048576))} MB${source.last_imported_at ? ' · 已导入' : ''}</small></span><b>${source.last_imported_at ? '更新' : '获取'}</b></button>`).join('')
+    ? state.sources.map((source) => `<button class="source-item ${state.settings?.activeAccountId === source.account_id ? 'selected' : ''}" data-source-id="${source.id}" data-account-id="${escapeHtml(source.account_id)}" title="${escapeHtml(source.account_label)}" aria-label="${escapeHtml(source.account_label)}"><span class="source-icon">${source.source_kind === 'plaintext' ? '✓' : '🔒'}</span><span><strong>${escapeHtml(source.account_label)}</strong><small>${source.source_kind === 'plaintext' ? '明文快照，可直接导入' : source.manual_unlock && !source.has_database_key ? '加密数据库，可使用已有密钥导入' : '加密数据库，需解锁后导入'} · ${formatNumber(Math.round(source.size / 1048576))} MB${source.last_imported_at ? ' · 已导入' : ''}</small></span><b>${source.last_imported_at ? '更新' : '获取'}</b></button>`).join('')
     : '<div class="empty">未在标准目录中发现 nt_msg.db。请确认本机已登录过 NTQQ。</div>';
   document.querySelectorAll('.source-item').forEach((node) => node.addEventListener('click', async () => {
     await selectAccount(node.dataset.accountId);
@@ -367,6 +367,8 @@ async function openDemoImport() {
 function updateManualFormat() {
   const format = $('#manual-format').value;
   state.manualFile = null;
+  if ($('#manual-account').readOnly) $('#manual-account').value = '';
+  $('#manual-account').readOnly = false;
   $('#manual-file-name').textContent = '尚未选择文件';
   $('#manual-import').disabled = true;
   $('#manual-key').value = '';
@@ -394,6 +396,8 @@ async function pickDatabase() {
     state.manualFile = file;
     $('#manual-file-name').textContent = file.name;
     $('#manual-import').disabled = false;
+    if ($('#manual-account').readOnly) $('#manual-account').value = '';
+    $('#manual-account').readOnly = false;
     if (!$('#manual-account').value) $('#manual-account').value = state.settings?.activeAccountId || '';
   } catch (error) { toast(errorMessage(error), 'error'); }
 }
@@ -463,6 +467,10 @@ async function prepareSource(sourceId) {
   try {
     const importMode = $('#import-mode').value;
     const result = await window.qqInsight.prepareSource({ sourceId, importMode });
+    if (result.requiresManualKey) {
+      await openDetectedImport({ sourceId, importMode });
+      return;
+    }
     if (result.requiresConfirmation) {
       state.pendingSource = { sourceId, importMode, ...result };
       showDecryptModal(result);
@@ -498,11 +506,34 @@ function closeDecryptModal() {
   state.pendingSource = null;
 }
 
+async function openDetectedImport(pending = state.pendingSource) {
+  const modalSource = state.pendingSource;
+  if (!pending || state.decrypting || state.transferBusy) return;
+  try {
+    const file = await window.qqInsight.selectDatabaseSource(pending.sourceId);
+    if (modalSource !== state.pendingSource || state.decrypting) return;
+    closeDecryptModal();
+    showView('settings');
+    showSettingsPage('data');
+    $('#manual-format').value = file.format;
+    updateManualFormat();
+    state.manualFile = file;
+    $('#manual-file-name').textContent = file.name;
+    $('#manual-account').value = file.accountId;
+    $('#manual-account').readOnly = true;
+    $('#manual-mode').value = pending.importMode;
+    $('#manual-import').disabled = false;
+    $('#transfer-status').textContent = '';
+    $('#manual-key').focus();
+  } catch (error) { toast(errorMessage(error), 'error'); }
+}
+
 async function confirmDecrypt() {
   if (!state.pendingSource || state.decrypting) return;
   state.decrypting = true;
   state.cancelRequested = false;
   $('#confirm-decrypt').disabled = true;
+  $('#manual-decrypt').disabled = true;
   $('#cancel-decrypt').disabled = false;
   $('#cancel-decrypt').textContent = '取消更新';
   $('#sync-online').disabled = true;
@@ -524,12 +555,16 @@ async function confirmDecrypt() {
       closeDecryptModal();
       toast('已停止更新聊天记录。');
     } else {
-      toast(errorMessage(error), 'error');
+      $('#decrypt-message').textContent = errorMessage(error);
+      $('#decrypt-risk-detail').textContent = state.pendingSource?.automaticKeyExtraction
+        ? '重试会再次启动 QQ 取钥，可能触发账号风控。如持有该库密钥，可选择“使用已有密钥导入”。'
+        : '如持有该库密钥，可选择“使用已有密钥导入”。';
     }
   } finally {
     state.decrypting = false;
     $('#sync-online').disabled = false;
     $('#confirm-decrypt').disabled = false;
+    $('#manual-decrypt').disabled = false;
     $('#cancel-decrypt').disabled = false;
     $('#cancel-decrypt').textContent = '取消';
     $('#confirm-decrypt').textContent = '重试读取聊天记录';
@@ -809,6 +844,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('#sidebar-scan').addEventListener('click', () => discoverSources());
   $('#open-licenses').addEventListener('click',async()=>{try{await window.qqInsight.openLicenses();}catch(error){toast(errorMessage(error),'error');}});
   $('#save-account').addEventListener('click', saveAccountSettings);
+  $('#manual-decrypt').addEventListener('click', () => openDetectedImport());
   $('#cancel-decrypt').addEventListener('click', cancelDecrypt);
   let decryptBackdropDown=false;
   $('#decrypt-modal').addEventListener('pointerdown',event=>{decryptBackdropDown=event.target===$('#decrypt-modal');});

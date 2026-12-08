@@ -113,6 +113,28 @@ class ContextPipelineTest(unittest.TestCase):
         agent.finish(run,'a',error='模拟后续失败')
         self.assertEqual(self.app.chat_memory.coverage('group-a','a')['read'],2)
 
+    def test_group_overview_excerpts_long_records_without_changing_sources(self):
+        run=self.app.workspace_agent.begin('a','这个群主要聊什么的',conversation_id='group-a')
+        self.assertTrue(run['focused_read']['representative_sample'])
+        another=self.app.workspace_agent.begin('a','概括一下这个群',conversation_id='group-a')
+        self.assertTrue(another['focused_read']['representative_sample'])
+        stopped=self.app.workspace_agent.finish(another['run_id'],'a',{'answer':'容量不足，未取得样本。','partial_analysis':True})
+        self.assertEqual(stopped['status'],'partial')
+        for question in ('这个群主要聊什么，贴出原话','这个群主要聊什么，精确统计','概括这个群成员100001的发言'):
+            self.assertIsNone(self.app.workspace_agent.begin('a',question,conversation_id='group-a').get('focused_read'))
+        exact=self.start('贴出原话')
+        original=self.read(exact,_overview=True)
+        self.assertNotIn('excerpt_notice',original)
+        self.assertTrue(all('〔中间节选省略〕' not in row[4] for row in original['messages']))
+        focus=run['focused_read']
+        result=self.read(run['run_id'],_overview=True,_max_bytes=6000,start=focus['start'],end=focus['end'])
+        self.assertEqual(result['selected_messages'],2)
+        self.assertLessEqual(len(json.dumps(result,ensure_ascii=False).encode()),6000)
+        self.assertTrue(all('〔中间节选省略〕' in row[4] for row in result['messages']))
+        self.assertIn('不能用于逐字',result['excerpt_notice'])
+        with self.app.storage.connect() as conn:
+            self.assertGreater(len(conn.execute("SELECT text FROM messages WHERE id='m0'").fetchone()[0]),1000)
+
     def test_large_supplemental_memory_does_not_block_short_source_records(self):
         with self.app.storage.connect() as conn:
             conn.execute("UPDATE messages SET text='合成短消息' WHERE conversation_id='group-a'")

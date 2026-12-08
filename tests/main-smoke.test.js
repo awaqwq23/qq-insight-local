@@ -5,6 +5,11 @@ const fs=require('node:fs');const os=require('node:os');const path=require('node
 const root=path.resolve(__dirname,'..');const folder=fs.mkdtempSync(path.join(os.tmpdir(),'qq-main-smoke-'));
 const licensePaths=[];let licenseError='';
 shell.openPath=async file=>{licensePaths.push(file);return licenseError;};
+const documentRoot=path.join(folder,'redirected-documents');
+const sourceFolder=path.join(documentRoot,'Tencent Files','111991122','nt_qq','nt_db');
+fs.mkdirSync(sourceFolder,{recursive:true});
+fs.writeFileSync(path.join(sourceFolder,'nt_msg.db'),Buffer.alloc(2048,1));
+app.setPath('documents',documentRoot);
 app.setPath('userData',folder);app.getAppPath=()=>root;
 const python=process.env.QQ_INSIGHT_PYTHON||'py';
 const seeded=spawnSync(python,[...(/^py(?:\.exe)?$/i.test(path.basename(python))?['-3.14']:[]),path.join(__dirname,'ai-fixture.py'),path.join(folder,'data'),'--recent-ai'],{windowsHide:true,encoding:'utf8'});
@@ -59,8 +64,13 @@ app.on('browser-window-created',(_,win)=>{
     const self=await window.qqInsight.rpc('self.get',{account_id:'synthetic'});
     const scopedChat=bound.session.conversation_id==='synthetic-group'&&$('#workspace-agent-view').classList.contains('active')&&$('#chat-memory-dialog').open&&chatSettings.settings.prompt==='合成会话设定'&&typeof coverage.unread==='number'&&self.identity==='合成学生身份';
     closeChatMemory();
-    return {licensesOpened,recentOpened,outputSaved,linkedOutput,scopedChat,version:health.version,role,compression:defaults.compression,outputChars:defaults.output_chars,features:groupAI.catalog.length,blocked,scope:groupAI.conversation.id,privateBlocked,ledgerEmpty:ledger.items.length===0,mediaForms:document.querySelectorAll('[data-media-form]').length,pricingKeys:Object.keys(prices),savedMaximum,dailyBudget:savedBudget.daily_tokens,outputBudget:savedBudget.output_tokens,chatSaved:chats.items.some(c=>c.id===chat.id)&&chatDetail.session.title==='独立保存的合成对话'&&chatDetail.items.length===0,chatPrivateBlocked};
+    const discovered=await window.qqInsight.discoverSources('qq');
+    const source=discovered.items.find(item=>item.account_id==='qq-111991122' && item.manual_unlock);
+    const unlock=source && await window.qqInsight.prepareSource({sourceId:source.id,importMode:'incremental'});
+    const manual=unlock?.requiresManualKey && await window.qqInsight.selectDatabaseSource(source.id);
+    return {detectedOwner:manual?.accountId,licensesOpened,recentOpened,outputSaved,linkedOutput,scopedChat,version:health.version,role,compression:defaults.compression,outputChars:defaults.output_chars,features:groupAI.catalog.length,blocked,scope:groupAI.conversation.id,privateBlocked,ledgerEmpty:ledger.items.length===0,mediaForms:document.querySelectorAll('[data-media-form]').length,pricingKeys:Object.keys(prices),savedMaximum,dailyBudget:savedBudget.daily_tokens,outputBudget:savedBudget.output_tokens,chatSaved:chats.items.some(c=>c.id===chat.id)&&chatDetail.session.title==='独立保存的合成对话'&&chatDetail.items.length===0,chatPrivateBlocked};
    })()`);
+   assert.equal(result.detectedOwner,'qq-111991122');
    assert.equal(result.version,JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version);assert.equal(result.features,8);assert.equal(result.role,'第一组组长');assert.equal(result.scope,'synthetic-group');assert.equal(result.blocked,true);
    assert.equal(result.privateBlocked,11);assert.equal(result.ledgerEmpty,true);assert.equal(result.mediaForms,2);assert.deepEqual(result.pricingKeys,['text','vision','speech']);
    assert.equal(result.savedMaximum,true);assert.equal(result.dailyBudget,100000000);assert.equal(result.outputBudget,65536);

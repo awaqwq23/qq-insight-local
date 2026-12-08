@@ -5,10 +5,10 @@ const profile={id:'synthetic-capacity',model:'synthetic',provider:'openai-compat
 const store={data:{activeAccountId:'synthetic',activeModelProfileId:profile.id,modelProfiles:[profile]},getModelApiKey:()=> 'synthetic'};
 // Simulated provider tokenizer counts two UTF-8 bytes per token.
 const promptTokens=request=>Math.ceil(Buffer.byteLength(request.system+request.user)/2);
-async function run(responses,{padding=0,budget=8192,readResult,finishError,focused,upstreamError,lookup,pick_followup}={}){
+async function run(responses,{padding=0,budget=8192,readResult,finishError,focused,upstreamError,lookup,pick_followup,previousTurns=[],memoryContext={}}={}){
  let calls=0;const rejected=[],requests=[],finished=[];
  const agent=createWorkspaceAgent({settings:()=>store,rpc:async(method,p)=>{
-  if(method==='workspace.begin')return {lookup,pick_followup,focused_read:focused,run_id:'synthetic-run',session_id:'synthetic-chat',tools,allowed_kinds:['c2c'],previous_turns:[],memory_context:{},context_notice:{},task:{request:'今天我有哪些私聊没回复，有什么重要的事？'}};
+  if(method==='workspace.begin')return {lookup,pick_followup,focused_read:focused,run_id:'synthetic-run',session_id:'synthetic-chat',tools,allowed_kinds:['c2c'],previous_turns:previousTurns,memory_context:memoryContext,context_notice:{},task:{request:'今天我有哪些私聊没回复，有什么重要的事？'}};
   if(method==='ai.budget.get')return {output_tokens:budget};
   if(method==='ai.call.reserve')return {attempt:'synthetic-attempt'};
   if(method==='ai.call.settle')return {};
@@ -122,6 +122,17 @@ async function run(responses,{padding=0,budget=8192,readResult,finishError,focus
  assert.ifError(capped.error);assert.equal(capped.calls,1);assert.match(capped.finished.at(-1).result.answer,/先核对其中 40 条，余下材料未评估/);
  const noRecommendation=await run([{answer:'没有找到相关讨论。',references:['r570']}],{lookup:{...lookup,interests:['管风琴']},readResult:readGroup});
  assert.ifError(noRecommendation.error);assert.doesNotMatch(noRecommendation.finished.at(-1).result.answer,/合成游戏模组/);
+ const offsets=[];
+ const overview=await run(['群里主要讨论合成课程。'],{memoryContext:{coverage:{irrelevant:'合成人物'.repeat(20000)},learned_agent:{prompt:'合成无关'.repeat(20000)},settings:{prompt:'保留人工约束'},memory:[{locked:true,subject:'合成',correction:'保留用户更正'}]},previousTurns:[{question:'合成历史',answer:'历史'.repeat(30000)}],focused:{conversation_id:'g',title:'合成群',start:1,end:99999,count:1000,representative_sample:true},readResult:({arguments:a})=>{
+  offsets.push(a.offset);assert.deepEqual(a.conversation_ids,['g']);assert.equal(a.start,1);assert.equal(a.end,99999);assert.equal(a._overview,true);assert.equal(a.prefer_cache,undefined);
+  return {selected_messages:20,next_offset:a.offset+20,has_more:true,days:{d0:'2026-01-01'},people:{p0:{name:'合成成员'}},messages:Array.from({length:20},(_,i)=>['r'+(a.offset+i),'d0','12:00','p0','合成课程讨论',{}])};
+ }});
+ assert.ifError(overview.error);assert.equal(overview.calls,1);
+ const overviewMaterial=JSON.parse(overview.requests[0].user);assert.equal(overviewMaterial.memory.settings.prompt,'保留人工约束');assert.equal(overviewMaterial.memory.corrections[0].correction,'保留用户更正');assert.equal(overviewMaterial.memory.coverage,undefined);assert.deepEqual(offsets,[0,245,490,735,980]);
+ assert.match(overview.finished.at(-1).result.answer,/1000 条.*100 条.*未逐条评估/s);
+ assert.ok(Buffer.byteLength(overview.requests[0].system+overview.requests[0].user)+1024<=31232);
+ const hugeOverview=await run([],{focused:{conversation_id:'g',title:'合成群',start:1,end:9,count:1000,representative_sample:true},readResult:()=>{throw Object.assign(Error('合成超长记录'),{code:'TOOL_RESULT_TOO_LARGE'});}});
+ assert.ifError(hugeOverview.error);assert.equal(hugeOverview.calls,0);assert.equal(hugeOverview.finished.at(-1).result.partial_analysis,true);
  const first=await run([finish],{budget:16384});assert.ifError(first.error);assert.equal(first.calls,1);
  const multi=await run([tool,finish],{padding:900});assert.ifError(multi.error);assert.equal(multi.calls,2);
  for(const request of [...first.requests,...multi.requests])assert.ok(promptTokens(request)+request.max_tokens+1024<=32768,'full request fits actual context');

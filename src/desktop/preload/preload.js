@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('qqInsight', {
   rpc: (method, params) => ipcRenderer.invoke('core:rpc', method, params),
+  selectDatabaseSource: (id) => ipcRenderer.invoke('database:select-source', id),
   pickDatabase: (format) => ipcRenderer.invoke('database:pick', format),
   importDatabase: (input) => ipcRenderer.invoke('database:import', input),
   exportDatabase: (input) => ipcRenderer.invoke('database:export', input),

@@ -99,16 +99,16 @@ class AssistantService(WorkspaceFeatures):
             messages = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
         return {
             "name": "QQ Insight local core",
-            "version": "0.18.24-rel",
+            "version": "0.18.25-rel",
             "mode": "offline_rules_only",
             "message_count": messages,
             "capabilities": {"qq": True, "wechat": False, "sqlcipher": self.qq_sources.can_decrypt},
         }
 
-    def discover_sources(self, platform: str = "qq", extra_roots: list[str] | None = None) -> dict[str, Any]:
+    def discover_sources(self, platform: str = "qq", extra_roots: list[str] | None = None, documents_dir: str = "") -> dict[str, Any]:
         if platform != "qq":
             return {"platform": platform, "supported": False, "items": [], "message": "微信适配接口已预留，当前版本尚未实现。"}
-        result = self.qq_sources.discover(extra_roots)
+        result = self.qq_sources.discover(extra_roots, documents_dir)
         with self.storage.connect() as conn:
             result["accounts"] = [dict(row) for row in conn.execute(
                 "SELECT account_id,'QQ '||account_id AS account_label,'qq' AS platform,1 AS offline "

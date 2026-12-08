@@ -141,7 +141,7 @@ app.whenReady().then(async () => {
     if(method==='ai.budget.save')return outputSettings.saveBudget(params?.settings);
     return rpc(method, params);
   }));
-  registerDatabaseTransfer({ ipcMain, dialog, window: () => mainWindow, rpc, settings: () => settingsStore,
+  registerDatabaseTransfer({ ipcMain, dialog, discoveredSources, window: () => mainWindow, rpc, settings: () => settingsStore,
     getOperation: () => activeSourceOperation, setOperation: value => { activeSourceOperation = value; }, ipcSafe });
   registerRosterExport({ ipcMain, dialog, window: () => mainWindow, rpc, ipcSafe, BrowserWindow });
   ipcMain.handle('licenses:open',ipcSafe(async()=>{
@@ -207,7 +207,7 @@ app.whenReady().then(async () => {
   }));
   ipcMain.handle('source:discover', async (_, platform = 'qq') => {
     const extraRoots = process.env.QQ_INSIGHT_SCAN_ROOT ? [process.env.QQ_INSIGHT_SCAN_ROOT] : [];
-    const result = await rpc('source.discover', { platform, extra_roots: extraRoots });
+    const result = await rpc('source.discover', { platform, extra_roots: extraRoots, documents_dir: app.getPath('documents') });
     discoveredSources.clear();
     for (const item of result.items || []) {
       const account = settingsStore.publicValue().accounts[item.account_id] || {};
@@ -232,6 +232,9 @@ app.whenReady().then(async () => {
     if (activeSourceOperation) throw new Error('已有导入或导出任务正在运行，请等待完成。');
     const source = discoveredSources.get(input.sourceId);
     if (!source) throw Object.assign(new Error('数据源列表已变化，请重新扫描。'), { code: 'SOURCE_STALE' });
+    if (source.manual_unlock && !settingsStore.getDatabaseKey(source.account_id)) {
+      return { requiresManualKey: true };
+    }
     if (source.requires_decryption && !input.confirmed) {
       return {
         requiresConfirmation: true,

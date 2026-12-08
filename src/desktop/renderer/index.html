@@ -28,7 +28,7 @@
             <button class="nav-item" data-view="settings"><span>⚙</span> 设置</button>
           </nav>
           <div class="privacy-card"><span class="privacy-dot"></span><div><strong>本地存储</strong><small>AI 分析使用所选接口</small></div></div>
-          <div class="sidebar-footer">QQ Insight · 0.18.24-rel</div>
+          <div class="sidebar-footer">QQ Insight · 0.18.25-rel</div>
         </section>
       </aside>
 
@@ -109,7 +109,7 @@
         </section>
       </main>
     </div>
-    <div id="decrypt-modal" class="modal" aria-hidden="true"><div class="modal-card"><p class="eyebrow accent">RISK CONFIRMATION</p><h2>读取聊天记录前请确认风险</h2><p id="decrypt-message"></p><div class="notice-box"><strong id="decrypt-risk-title">自动取钥可能触发 QQ 风控</strong><span id="decrypt-risk-detail">依赖的开源工具会启动 QQ 并进行动态调试。该操作可能导致 QQ 异常、数据损坏、账号限制或封号。建议先备份聊天数据，并自行承担使用风险。</span></div><p class="field-hint">默认关闭 QQ 后直接读取已有本地记录；仅勾选联网同步时重新启动 QQ。请保存未发送内容。应用只读取源数据库；明文临时文件位于应用私有目录，导入后删除，密钥不会显示或写入日志。</p><label class="sync-option"><input id="sync-online" type="checkbox" />先启动 QQ 联网同步（较慢；需登录目标账号）</label><div class="modal-actions"><button id="cancel-decrypt" class="secondary-button">取消</button><button id="confirm-decrypt" class="primary-button danger-button">我已了解风险，继续读取</button></div></div></div>
+    <div id="decrypt-modal" class="modal" aria-hidden="true"><div class="modal-card"><p class="eyebrow accent">RISK CONFIRMATION</p><h2>读取聊天记录前请确认风险</h2><p id="decrypt-message"></p><div class="notice-box"><strong id="decrypt-risk-title">自动取钥可能触发 QQ 风控</strong><span id="decrypt-risk-detail">依赖的开源工具会启动 QQ 并进行动态调试。该操作可能导致 QQ 异常、数据损坏、账号限制或封号。建议先备份聊天数据，并自行承担使用风险。</span></div><p class="field-hint">默认关闭 QQ 后直接读取已有本地记录；仅勾选联网同步时重新启动 QQ。请保存未发送内容。应用只读取源数据库；明文临时文件位于应用私有目录，导入后删除，密钥不会显示或写入日志。</p><label class="sync-option"><input id="sync-online" type="checkbox" />先启动 QQ 联网同步（较慢；需登录目标账号）</label><div class="modal-actions"><button id="manual-decrypt" class="outline-button" type="button">使用已有密钥导入</button><button id="cancel-decrypt" class="secondary-button">取消</button><button id="confirm-decrypt" class="primary-button danger-button">我已了解风险，继续读取</button></div></div></div>
     <dialog id="chat-memory-dialog" class="chat-memory-dialog" closedby="any">
       <header><div><p class="eyebrow">LOCAL MEMORY</p><h2 id="chat-memory-title">记忆与设置</h2></div><button id="chat-memory-close" class="text-button" type="button" aria-label="关闭记忆与设置">✕</button></header>
       <nav id="chat-memory-tabs" class="chat-memory-tabs" aria-label="记忆分类"><button type="button" data-memory-tab="conversation">会话概括</button><button type="button" data-memory-tab="people">成员与我</button><button type="button" data-memory-tab="messages">消息记忆</button><button type="button" data-memory-tab="settings">Agent设置</button></nav>

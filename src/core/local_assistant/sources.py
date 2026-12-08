@@ -43,12 +43,20 @@ class QQSourceAdapter:
     def can_decrypt(self) -> bool:
         return sqlcipher is not None
 
-    def discover(self, extra_roots: list[str] | None = None) -> dict[str, Any]:
+    def discover(self, extra_roots: list[str] | None = None, documents_dir: str = "") -> dict[str, Any]:
         roots = self._default_roots()
         for value in (extra_roots or [])[:8]:
             candidate = Path(value).expanduser()
             if candidate.exists():
                 roots.append(candidate.resolve())
+        # Windows may redirect the Documents known folder to OneDrive or another drive.
+        redirected_roots = set()
+        if documents_dir and Path(documents_dir).is_absolute():
+            for name in ("Tencent Files", "QQ"):
+                candidate = (Path(documents_dir) / name).resolve()
+                if candidate.is_dir() and candidate not in roots:
+                    roots.append(candidate)
+                    redirected_roots.add(candidate)
         seen: set[str] = set()
         items: list[dict[str, Any]] = []
         for root in roots:
@@ -84,6 +92,7 @@ class QQSourceAdapter:
                         "account_label": label,
                         "path": str(source),
                         "source_kind": source_kind,
+                        "manual_unlock": root in redirected_roots and source_kind == "encrypted",
                         "requires_decryption": source_kind == "encrypted",
                         "size": stat.st_size,
                         "modified_at": int(stat.st_mtime),

@@ -136,7 +136,9 @@ def requested_day(task,local):
 def focused_chat_read(conn,account_id,question,kinds,fixed,requested,local):
     """Resolve a single explicitly named conversation for ordinary read-only analysis."""
     relationship=bool(re.search(r'感情|感受|恋爱|性格|说话方式|关系|下一步',question))
-    summary=bool(re.search(r'总结|概括|关注|有趣',question))
+    overview=bool(re.search(r'概括.{0,6}(?:这个|本|该)群|总结.{0,6}(?:这个|本|该)群|主要(?:在)?聊|聊什么|讨论什么|什么话题|群.{0,8}(?:用途|内容|主题)',question))
+    summary=bool(re.search(r'总结|概括|关注|有趣',question)) or overview
+    if overview and re.search(r'全部|所有|逐条|原话|精确|统计|计数|多少|几条|文件|导出|成员|某人|这个人|他(?:的|在)|她(?:的|在)|\d{5,}',question):return None
     if not (relationship or summary) or re.search(r'文件|导出|名单|所有群|每个群|跨群|不要|不用|别读|设置|修改|记住|记忆|保存|人设|[Pp]rompt',question):
         return None
     names=re.findall(r'[「“]([^」”]{1,120})[」”]',question)
@@ -161,7 +163,7 @@ def focused_chat_read(conn,account_id,question,kinds,fixed,requested,local):
     if len(rows)!=1:return None
     row=rows[0]
     if relationship and row['kind']!='c2c':return None
-    if row['kind']=='group' and not re.search('两天|三天|[23]天|今天|最近|这几天|近几天',question):return None
+    if row['kind']=='group' and not overview and not re.search('两天|三天|[23]天|今天|最近|这几天|近几天',question):return None
     start,end=0,int(local.timestamp())+1
     if requested:start,end=requested['start'],requested['end']
     days=re.search(r'(?:最近(?:有记录的)?|近|这)([两二三23])天',question)
@@ -179,7 +181,8 @@ def focused_chat_read(conn,account_id,question,kinds,fixed,requested,local):
     count=conn.execute("""SELECT count(*) FROM messages WHERE account_id=? AND platform='qq'
         AND conversation_id=? AND sent_at>=? AND sent_at<?""",(account_id,row['id'],start,end)).fetchone()[0]
     return {'conversation_id':row['id'],'title':row['title'],'start':start,'end':end,'count':count,
-            'relationship_day':bool(relationship and requested and row['kind']=='c2c')}
+            'relationship_day':bool(relationship and requested and row['kind']=='c2c'),
+            'representative_sample':bool(overview and row['kind']=='group' and not re.search(r'全部|所有|逐条|原话|精确|数量|多少条',question))}
 
 
 def names_xlsx(names):
@@ -485,6 +488,8 @@ class WorkspaceAgent:
                     focused={'conversation_id':fixed,'title':lookup['title'],'start':start,'end':end,'count':count,'relationship_day':True}
             if needs_day:context['pending_lookup']=lookup['pending']
             if lookup.get('mode')=='discussion':context['profile_task']=False
+            if focused and focused.get('representative_sample') and lookup.get('sender'):focused=None
+            if focused and focused.get('representative_sample'):context['overview_scope']={k:focused[k] for k in ('conversation_id','start','end')}
             if focused and focused['count']==0:context['profile_empty_scope']=True
             if card_target is not None:context['student_card_target']=card_target
             conn.execute('INSERT INTO workspace_runs VALUES(?,?,?,?,?,?,?,?,?,?)',(run_id,account_id,question.strip(),'running','[]',encode(context),'{}',stamp,stamp,''))
@@ -768,6 +773,21 @@ class WorkspaceAgent:
                                 'estimated_context_bytes_saved':max(0,sum(c['estimated_saved_bytes'] for c in cached)),'has_more':len(rows)>limit,'next_offset':0 if args.get('unread_only') else offset+limit,'source_notice':'短记录直接原文；长记录优先有效上下文，未覆盖部分按容量压缩。原话/逐字任务始终保留原文，使用export_messages直接生成文件。普通分页按next_offset，未读集合缩小时offset=0继续。本页不能冒充全量。'}
                         max_bytes=args.get('_max_bytes',100000)
                         if not integer(max_bytes,2000,100000):raise CoreError('INVALID_PARAMS','工具输出额度无效。')
+                        overview_scope=context.get('overview_scope')
+                        overview_allowed=bool(overview_scope and name=='read_context' and args.get('conversation_ids')==[overview_scope['conversation_id']] and args.get('start')==overview_scope['start'] and args.get('end')==overview_scope['end'] and not any(args.get(k) for k in ('sender','query','queries','unread_only')))
+                        if args.get('_overview') is True and overview_allowed:
+                            # Keep actual source references; excerpts are for approximate topic overview only.
+                            cap=max(80,min(600,max_bytes//max(1,len(result['messages']))//6))
+                            for item in result['messages']:
+                                if len(item[4])>cap:item[4]=item[4][:cap//2]+'〔中间节选省略〕'+item[4][-cap//2:]
+                                if len(item)>5:item[5]={k:v for k,v in item[5].items() if k in ('self','direction')}
+                            summary_cap=max(100,min(1200,max_bytes//max(1,len(result['summaries']))//8))
+                            result['summaries']=[{k:v for k,v in entry.items() if k in ('conversation_id','summary','covered_messages')} for entry in result['summaries']]
+                            for entry in result['summaries']:
+                                text=entry.get('summary','')
+                                if len(text)>summary_cap:entry['summary']=text[:summary_cap//2]+'〔摘要中间节选省略〕'+text[-summary_cap//2:]
+                            result['memory']=[]
+                            result['excerpt_notice']='话题抽样：长消息保留首尾节选，省略媒体和引用详情；有效来源摘要优先复用，不能用于逐字引用或全量统计。'
                         # Supplemental memory must not crowd out even a single short source message.
                         for memory in result['memory']:
                             for field,cap in [('body',800),('correction',800),('uncertainty',200)]:
@@ -1012,7 +1032,7 @@ class WorkspaceAgent:
                     own=conn.execute('SELECT kind FROM conversations WHERE id=?',(group,)).fetchone();setting=conn.execute('SELECT settings_json FROM ai_group_settings WHERE conversation_id=?',(group,)).fetchone()
                     if not own or own[0] not in ('group','c2c') or not self.service.chat_memory.enabled(conn,group):continue
                     self.service.ai._save_memory(conn,group,'group:workspace-tools','group','group','workspace',{'title':'会话工具任务记忆','body':'已按用户请求执行 '+activity['tool']+'；此项仅记录统计或文件任务，不据此判断会话氛围。','last_request':run['question'],'range':activity,'evidence_ids':[]},run_id,stamp)
-            status='cancelled' if cancelled else 'failed' if error else 'needs_input' if pending else 'partial' if (context.get('pick_origin') or context.get('lookup',{}).get('mode') in ('style','relationship')) and result.get('partial_analysis') is True else 'completed'
+            status='cancelled' if cancelled else 'failed' if error else 'needs_input' if pending else 'partial' if result.get('partial_analysis') is True else 'completed'
             conn.execute('UPDATE workspace_runs SET status=?,answer_json=?,error=?,updated_at=? WHERE id=?',(status,encode(result),str(error)[:500],now(),run_id))
             link=conn.execute('SELECT session_id FROM workspace_turns WHERE run_id=?',(run_id,)).fetchone()
             if link:conn.execute('UPDATE workspace_sessions SET updated_at=? WHERE id=?',(now(),link[0]))
