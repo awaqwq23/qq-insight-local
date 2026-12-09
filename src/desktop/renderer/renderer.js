@@ -818,6 +818,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('#sync-button').addEventListener('click', syncCurrent);
   $('#scan-sources').addEventListener('click', () => discoverSources());
   $('#sidebar-scan').addEventListener('click', () => discoverSources());
+  $('#open-diagnostics').addEventListener('click',async()=>{try{await window.qqInsight.openDiagnostics();}catch(error){toast(errorMessage(error),'error');}});
   $('#open-licenses').addEventListener('click',async()=>{try{await window.qqInsight.openLicenses();}catch(error){toast(errorMessage(error),'error');}});
   $('#save-account').addEventListener('click', saveAccountSettings);
   $('#cancel-decrypt').addEventListener('click', cancelDecrypt);

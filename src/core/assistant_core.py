@@ -7,12 +7,58 @@ writes to QQ files and never sends chat data across the network.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 from pathlib import Path
+import sqlite3
 import sys
 from typing import Any
 
-from local_assistant.service import AssistantService, CoreError
+DIAGNOSTIC_EVENTS = frozenset({
+    "starting", "service_import", "service_init", "ready", "stopped",
+    "import_failed", "startup_failed", "invalid_json",
+    "request_failed", "internal_error",
+    "permission_denied", "disk_full", "sqlite_error", "file_missing",
+    "dependency_missing", "unexpected_error",
+})
+
+
+def diagnostic(event: str) -> None:
+    # Only fixed tokens cross this channel; exceptions and RPC values never do.
+    if event in DIAGNOSTIC_EVENTS:
+        try:
+            print(f"QQ_INSIGHT_CORE_DIAG_V1 {event}", file=sys.stderr, flush=True)
+        except OSError:
+            pass
+
+
+def diagnostic_failure(event: str, error: Exception) -> None:
+    diagnostic(event)
+    if isinstance(error, PermissionError):
+        category = "permission_denied"
+    elif isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        category = "disk_full"
+    elif isinstance(error, FileNotFoundError):
+        category = "file_missing"
+    elif isinstance(error, sqlite3.Error):
+        category = "sqlite_error"
+    elif isinstance(error, ImportError):
+        category = "dependency_missing"
+    else:
+        category = "unexpected_error"
+    diagnostic(category)
+
+
+if __name__ == "__main__":
+    diagnostic("starting")
+    diagnostic("service_import")
+try:
+    from local_assistant.service import AssistantService, CoreError
+except Exception as exc:
+    if __name__ != "__main__":
+        raise
+    diagnostic_failure("import_failed", exc)
+    raise SystemExit(1) from None
 
 
 def response(request_id: Any, result: Any = None, error: CoreError | None = None) -> dict[str, Any]:
@@ -126,11 +172,20 @@ def main() -> int:
     def progress(message: str) -> None:
         print(json.dumps({"jsonrpc": "2.0", "method": "source.progress", "params": {"message": message}}, ensure_ascii=False), flush=True)
 
-    service = AssistantService(args.data_dir, on_progress=progress)
+    diagnostic("service_init")
+    try:
+        service = AssistantService(args.data_dir, on_progress=progress)
+    except Exception as exc:
+        diagnostic_failure("startup_failed", exc)
+        return 1
+    diagnostic("ready")
     for line in sys.stdin:
         request: dict[str, Any] = {}
         try:
-            request = json.loads(line)
+            decoded = json.loads(line)
+            if not isinstance(decoded, dict):
+                raise CoreError("INVALID_REQUEST", "Expected a JSON-RPC 2.0 request")
+            request = decoded
             if request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
                 raise CoreError("INVALID_REQUEST", "Expected a JSON-RPC 2.0 request")
             request_id = request.get("id")
@@ -139,14 +194,22 @@ def main() -> int:
                 raise CoreError("INVALID_PARAMS", "params must be an object")
             print(json.dumps(response(request_id, dispatch(service, request["method"], params)), ensure_ascii=False), flush=True)
         except CoreError as exc:
+            diagnostic("request_failed")
             print(json.dumps(response(request.get("id") if "request" in locals() else None, error=exc), ensure_ascii=False), flush=True)
         except json.JSONDecodeError:
+            diagnostic("invalid_json")
             print(json.dumps(response(None, error=CoreError("INVALID_JSON", "Request is not valid JSON")), ensure_ascii=False), flush=True)
-        except Exception as exc:  # Do not expose local paths or message data.
+        except Exception:  # Do not expose local paths or message data.
             print(json.dumps(response(request.get("id") if "request" in locals() else None, error=CoreError("INTERNAL_ERROR", "The local core could not complete this request")), ensure_ascii=False), flush=True)
-            print(f"core error: {type(exc).__name__}", file=sys.stderr, flush=True)
+            diagnostic("internal_error")
+    diagnostic("stopped")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        exit_code = main()
+    except Exception as exc:
+        diagnostic_failure("startup_failed", exc)
+        exit_code = 1
+    raise SystemExit(exit_code)
