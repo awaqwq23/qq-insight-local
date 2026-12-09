@@ -1,13 +1,13 @@
 // Explicitly opted-in real-model acceptance. Synthetic records; credentials on stdin only.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),readline=require('node:readline');
 const {createWorkspaceAgent}=require('../src/desktop/main/workspace-agent');
-const python='C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
+const {python,pythonArgs}=require('./python-command.cjs');
 async function run({profile,apiKey,resumeDirectory='',startCase=0}){
  if(!/minimax/i.test(profile?.model||'')||!apiKey)throw new Error('CONFIG_REQUIRED');
  if(resumeDirectory&&!/^workspace-\d+$/.test(resumeDirectory)||!Number.isInteger(startCase)||startCase<0||startCase>6)throw new Error('SYNTHETIC_SCOPE_REQUIRED');
  const root=path.resolve(__dirname,'..'),dir=path.join(root,'build/live',resumeDirectory||'workspace-'+Date.now());fs.mkdirSync(dir,{recursive:true});
- if(!resumeDirectory){const seed=cp.spawnSync(python,['tests/workspace-fixture.py',dir],{cwd:root,windowsHide:true,encoding:'utf8'});if(seed.status!==0)throw new Error('FIXTURE_FAILED');}
- const core=cp.spawn(python,['src/core/assistant_core.py','--data-dir',dir],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
+ if(!resumeDirectory){const seed=cp.spawnSync(python,[...pythonArgs,path.join(root,'tests/workspace-fixture.py'),dir],{cwd:root,windowsHide:true,encoding:'utf8'});if(seed.status!==0)throw new Error('FIXTURE_FAILED');}
+ const core=cp.spawn(python,[...pythonArgs,path.join(root,'src/core/assistant_core.py'),'--data-dir',dir],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let next=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message),{code:r.error.code})):p.resolve(r.result);});
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});core.stdin.write(JSON.stringify({id,jsonrpc:'2.0',method,params})+'\n');});
  const store={data:{activeAccountId:'synthetic',activeModelProfileId:profile.id,modelProfiles:[profile],mediaProfiles:{vision:profile}},getModelApiKey:()=>apiKey,getMediaApiKey:()=>apiKey};
@@ -38,7 +38,7 @@ async function run({profile,apiKey,resumeDirectory='',startCase=0}){
    const h=(await rpc('workspace.history',{account_id:'synthetic'})).items[0];
    const usage=await rpc('ai.usage.list',{job_id:h.id,account_id:'synthetic',limit:200});
    const artifactMimes=h.artifacts.map(f=>f.mime);let ok=result?.status==='completed'&&!!h.answer;
-   const checked=cp.spawnSync(python,['tests/verify-workspace-live.py',dir,h.id],{cwd:root,encoding:'utf8',windowsHide:true});
+   const checked=cp.spawnSync(python,[...pythonArgs,path.join(root,'tests/verify-workspace-live.py'),dir,h.id],{cwd:root,encoding:'utf8',windowsHide:true});
    if(checked.status!==0)throw new Error('COVERAGE_CHECK_FAILED');const coverage=JSON.parse(checked.stdout);
    if(name==='markdown')ok=ok&&artifactMimes.includes('text/markdown');
    if(name==='excel')ok=ok&&artifactMimes.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')&&JSON.stringify(coverage.excel_names)===JSON.stringify(['人名','合成我','合成小林','合成小周','合成小林','合成小周']);

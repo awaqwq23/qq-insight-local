@@ -1,3 +1,5 @@
+const path = require('node:path');
+const os = require('node:os');
 const assert = require('node:assert/strict');
 const { registerDatabaseTransfer } = require('../src/desktop/main/database-transfer');
 
@@ -11,8 +13,8 @@ const { registerDatabaseTransfer } = require('../src/desktop/main/database-trans
   registerDatabaseTransfer({
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: {
-      showOpenDialog: async () => ({ canceled: cancel, filePaths: ['C:\\synthetic\\renamed.qqdb'] }),
-      showSaveDialog: async () => ({ canceled: cancel, filePath: 'C:\\synthetic\\backup.db' }),
+      showOpenDialog: async () => ({ canceled: cancel, filePaths: [path.join(os.tmpdir(), 'synthetic', 'renamed.qqdb')] }),
+      showSaveDialog: async () => ({ canceled: cancel, filePath: path.join(os.tmpdir(), 'synthetic', 'backup.db') }),
     },
     window: () => ({ isDestroyed: () => false, webContents: { send: (...args) => progress.push(args) } }),
     rpc: async (method, params) => {

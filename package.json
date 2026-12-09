@@ -1,14 +1,15 @@
 {
   "name": "qq-insight-local",
-  "version": "0.18.15-rel",
+  "version": "0.18.28-rel",
   "description": "本地优先的 QQ 聊天快照分析工具",
-  "main": "src/desktop/main/main.js",
+  "main": "src/desktop/main/bootstrap.js",
   "author": "awaqwq23 and contributors",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
     "postdist": "powershell -NoProfile -File scripts/prune_releases.ps1",
     "dist": "electron-builder --win portable --publish never",
+    "test:diagnostics": "electron tests/renderer-diagnostics.test.js && electron tests/diagnostics-startup.test.js",
     "test:core": "set PYTHONPATH=src/core&& py -3.14 -m unittest discover -s src/core/tests -v",
     "test:key-extractor": "node tests/key-extractor.test.js",
     "test:key-helper-install": "node scripts/prepare-key-helper.cjs && node tests/key-helper-install.test.js",
@@ -44,6 +45,7 @@
       "src/desktop/**/*",
       "package.json"
     ],
+    "extraFiles": [{"from": "scripts/Diagnose.cmd", "to": "Diagnose.cmd"}],
     "extraResources": [
       {
         "from": "build/core/qq-insight-core.exe",

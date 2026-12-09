@@ -1,13 +1,13 @@
 // Explicitly authorized live check. Input credentials stay on stdin and in memory.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),readline=require('node:readline');
 const root=path.resolve(__dirname,'..');
-const python='C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
+const {python,pythonArgs}=require('./python-command.cjs');
 async function run({profile,apiKey,resumeDirectory='',resumeJob='',styleOnly=false}){
  if(!/minimax/i.test(profile?.model||'')||!apiKey)throw new Error('MINIMAX_CONFIGURATION_REQUIRED');
  if(resumeDirectory&&!/^minimax-\d+$/.test(resumeDirectory))throw new Error('SYNTHETIC_DIRECTORY_REQUIRED');
  const dir=path.join(root,'build/live',resumeDirectory||'minimax-'+Date.now());fs.mkdirSync(dir,{recursive:true});
- if(!resumeDirectory){const seed=cp.spawnSync(python,['scripts/live-minimax-fixture.py',dir],{cwd:root,windowsHide:true,env:{...process.env,PYTHONUTF8:'1'},encoding:'utf8'});if(seed.status!==0)throw new Error('SYNTHETIC_FIXTURE_FAILED');}
- const core=cp.spawn(python,['src/core/assistant_core.py','--data-dir',dir],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
+ if(!resumeDirectory){const seed=cp.spawnSync(python,[...pythonArgs,path.join(root,'scripts/live-minimax-fixture.py'),dir],{cwd:root,windowsHide:true,env:{...process.env,PYTHONUTF8:'1'},encoding:'utf8'});if(seed.status!==0)throw new Error('SYNTHETIC_FIXTURE_FAILED');}
+ const core=cp.spawn(python,[...pythonArgs,path.join(root,'src/core/assistant_core.py'),'--data-dir',dir],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let id=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{try{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message||'CORE_FAILURE'),{code:r.error.code})):p.resolve(r.result);}catch{}});
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const key=++id;pending.set(key,{resolve,reject});core.stdin.write(JSON.stringify({jsonrpc:'2.0',id:key,method,params})+'\n');});
  const {generate}=require('../src/desktop/main/model-gateway'),{createAICoordinator}=require('../src/desktop/main/ai-coordinator');

@@ -10,10 +10,10 @@ async function main(configuration){
  if(!saved||!apiKey)throw Object.assign(new Error(),{code:'MINIMAX_CONFIGURATION_UNAVAILABLE'});
  const profile={...saved,apiKeyEncrypted:undefined,limits:{...saved.limits,output_tokens:4096}};
  const directory=path.join(root,'build/live','autonomy-'+Date.now());fs.mkdirSync(directory,{recursive:true});
- const python='C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
- const fixture=cp.spawnSync(python,['tests/agent-autonomy-live-fixture.py',directory],{cwd:root,windowsHide:true,encoding:'utf8'});
+ const {python,pythonArgs}=require('./python-command.cjs');
+ const fixture=cp.spawnSync(python,[...pythonArgs,path.join(root,'tests/agent-autonomy-live-fixture.py'),directory],{cwd:root,windowsHide:true,encoding:'utf8'});
  if(fixture.status!==0)throw Object.assign(new Error(),{code:'SYNTHETIC_FIXTURE_FAILED'});
- const core=cp.spawn(python,['src/core/assistant_core.py','--data-dir',directory],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
+ const core=cp.spawn(python,[...pythonArgs,path.join(root,'src/core/assistant_core.py'),'--data-dir',directory],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let serial=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message),{code:r.error.code})):p.resolve(r.result);});
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++serial;pending.set(id,{resolve,reject});core.stdin.write(JSON.stringify({id,jsonrpc:'2.0',method,params})+'\n');});
  const store={data:{activeAccountId:'synthetic',activePlatform:'qq',activeModelProfileId:profile.id,modelProfiles:[profile]},getModelApiKey:()=>apiKey};

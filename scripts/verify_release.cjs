@@ -20,6 +20,7 @@ function walk(relative) {
   }
 }
 walk('src/desktop');
+assert.deepEqual(fs.readFileSync(path.join(output, 'win-unpacked/Diagnose.cmd')), fs.readFileSync(path.join(root, 'scripts/Diagnose.cmd')));
 assert.equal(packedPackage.license,'MIT');
 const legal=path.join(output,'win-unpacked/resources/legal'),prepared=path.join(root,'build/legal');
 const noticeManifest=JSON.parse(fs.readFileSync(path.join(root,'licenses/manifest.json'),'utf8'));

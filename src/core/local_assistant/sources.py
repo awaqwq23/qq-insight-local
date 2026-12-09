@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import codecs
 import hashlib
 import os
 from pathlib import Path
@@ -44,7 +45,8 @@ class QQSourceAdapter:
         return sqlcipher is not None
 
     def discover(self, extra_roots: list[str] | None = None) -> dict[str, Any]:
-        roots = self._default_roots()
+        configured = self._qq_userdata_ini_roots()
+        roots = self._default_roots(configured)
         for value in (extra_roots or [])[:8]:
             candidate = Path(value).expanduser()
             if candidate.exists():
@@ -61,7 +63,10 @@ class QQSourceAdapter:
                 if not source_kind:
                     continue
                 account_id, label = self.account_identity(source)
-                stat = source.stat()
+                try:
+                    stat = source.stat()
+                except OSError:
+                    continue  # QQ can move the directory during discovery.
                 with self.storage.connect() as conn:
                     imported = conn.execute(
                         "SELECT imported_at FROM imports WHERE platform='qq' AND account_id=? ORDER BY imported_at DESC LIMIT 1",
@@ -84,6 +89,7 @@ class QQSourceAdapter:
                         "account_label": label,
                         "path": str(source),
                         "source_kind": source_kind,
+                        "configured_directory": any(source.is_relative_to(directory) for directory in configured),
                         "requires_decryption": source_kind == "encrypted",
                         "size": stat.st_size,
                         "modified_at": int(stat.st_mtime),
@@ -91,8 +97,10 @@ class QQSourceAdapter:
                         "avatar_ref": profile["avatar_ref"] if profile else "",
                     }
                 )
-        items.sort(key=lambda item: (item["account_label"], item["source_kind"] != "plaintext", -item["modified_at"]))
-        return {"platform": "qq", "supported": True, "items": items, "roots_checked": len(roots)}
+        items.sort(key=lambda item: (item["account_label"], not item["configured_directory"],
+                                     item["source_kind"] != "plaintext", -item["modified_at"], item["id"]))
+        return {"platform": "qq", "supported": True, "items": items, "roots_checked": len(roots),
+                "has_configured_directory": bool(configured)}
 
     @staticmethod
     def _windows_documents_dirs() -> list[Path]:
@@ -120,31 +128,55 @@ class QQSourceAdapter:
         return dirs
 
     @staticmethod
-    def _parse_userdata_info_ini(ini_path: Path) -> list[Path]:
-        if not ini_path.is_file():
-            return []
-        text = ""
-        for encoding in ("utf-8-sig", "utf-16", "gb18030", "latin-1"):
+    def _parse_userdata_info_ini(ini_path: Path) -> list[Path] | None:
+        try:
+            with ini_path.open("rb") as stream:
+                data = stream.read(65537)
+        except OSError:
+            return None
+        if len(data) > 65536:
+            return None
+        if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            encodings = ("utf-16",)
+        elif data.startswith((b"[\x00", b";\x00")):
+            encodings = ("utf-16-le",)
+        elif data.startswith((b"\x00[", b"\x00;")):
+            encodings = ("utf-16-be",)
+        else:
+            encodings = ("utf-8-sig", "gb18030")
+        for encoding in encodings:
             try:
-                text = ini_path.read_text(encoding=encoding)
+                text = data.decode(encoding)
                 break
-            except (UnicodeError, OSError):
+            except UnicodeError:
                 continue
-        if not text:
-            return []
-        results: list[Path] = []
+        else:
+            return None
+
+        section = ""
+        fields = {}
         for raw_line in text.splitlines():
             line = raw_line.strip()
-            if not line or line.startswith((";", "#", "[")) or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            if key.strip().casefold() == "userdatasavepath":
-                expanded = os.path.expandvars(value.strip().strip('"'))
-                if expanded:
-                    candidate = Path(expanded)
-                    results.append(candidate)
-                    results.append(candidate / "Tencent Files")
-        return results
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1].strip().casefold()
+            elif section in ("", "userdataset") and not line.startswith((";", "#")):
+                key, sep, value = line.partition("=")
+                if sep:
+                    fields[key.strip().casefold()] = value.strip()
+        if fields.get("userdatasavepathtype") in ("0", "1"):
+            return []  # QQ has switched away from a custom directory.
+        raw = fields.get("userdatasavepath", "").strip('"').strip()
+        if not raw:
+            return None
+        candidate = Path(os.path.expandvars(raw))
+        try:
+            candidate = (ini_path.parent / candidate).resolve()
+        except (OSError, ValueError, RuntimeError):
+            return None
+        # A drive selected in QQ may contain Tencent Files. Never walk the entire volume.
+        if candidate == candidate.parent:
+            return [candidate / "Tencent Files"]
+        return [candidate, candidate / "Tencent Files"]
 
     @classmethod
     def _qq_userdata_ini_roots(cls) -> list[Path]:
@@ -152,8 +184,6 @@ class QQSourceAdapter:
         public_root = os.environ.get("PUBLIC")
         if public_root:
             ini_candidates.append(Path(public_root) / "Documents" / "Tencent" / "QQ" / "UserDataInfo.ini")
-        elif os.name == "nt":
-            ini_candidates.append(Path(r"C:\Users\Public\Documents\Tencent\QQ\UserDataInfo.ini"))
         for variable, suffix in (
             ("APPDATA", ("QQ", "UserDataInfo.ini")),
             ("APPDATA", ("Tencent", "QQ", "UserDataInfo.ini")),
@@ -161,20 +191,26 @@ class QQSourceAdapter:
             base = os.environ.get(variable)
             if base:
                 ini_candidates.append(Path(base).joinpath(*suffix))
-        roots: list[Path] = []
-        for ini_path in ini_candidates:
-            roots.extend(cls._parse_userdata_info_ini(ini_path))
-        return roots
+        candidates = []
+        for ini in ini_candidates:
+            try:
+                candidates.append((ini.stat().st_mtime_ns, ini))
+            except OSError:
+                continue
+        for _, ini in sorted(candidates, key=lambda entry: entry[0], reverse=True):
+            roots = cls._parse_userdata_info_ini(ini)
+            if roots is not None:
+                return roots
+        return []
 
     @classmethod
-    def _default_roots(cls) -> list[Path]:
+    def _default_roots(cls, configured: list[Path]) -> list[Path]:
         home = Path.home()
-        values: list[Path] = []
+        values: list[Path] = list(configured)
         for docs in cls._windows_documents_dirs():
             values.append(docs / "Tencent Files")
             values.append(docs / "QQ")
         values.append(home / "Tencent Files")
-        values.extend(cls._qq_userdata_ini_roots())
         if os.name == "nt":
             for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
                 drive = Path(f"{letter}:\\")

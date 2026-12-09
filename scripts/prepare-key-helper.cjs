@@ -55,7 +55,8 @@ for(const [name,expected] of Object.entries(originals)){
   assert.equal(crypto.createHash('sha256').update(data).digest('hex'),expected,`Unexpected upstream ${name}`);
   const target=path.join(output,name);fs.mkdirSync(path.dirname(target),{recursive:true});
   if(name===script){
-    const text=data.toString('utf8').replaceAll('\r\n','\n');
+    const text=data.toString('utf8').replaceAll('\r\n','\n')
+      .replace(/<#[\s\S]*?#>/g, help => help.replace(/"[A-Za-z]:\\QQ\\/g, '".\\QQ\\'));
     const marker='    param()\n\n    $reg = $null';
     assert.equal(text.split(marker).length,2,'Review the patch when upstream changes');
     fs.writeFileSync(target,text.replace(marker,'    param()\n'+override+'\n    $reg = $null'),'utf8');
@@ -65,6 +66,7 @@ fs.writeFileSync(path.join(output,'MODIFICATIONS.txt'),
   'QQ Insight modification, 2026-11-09. Original authors: LY / Young-Lord and QQBackup contributors.\n'+
   'Source: https://github.com/QQBackup/qq-win-db-key\n'+
   'Only Get-InstalledQQInfo is extended to accept the QQ.exe path observed by QQ Insight before QQ is closed.\n'+
+  '2026-12-09: The help example uses a relative path.\n'+
   'The script source is included in full. The original noncommercial LICENSE remains applicable.\n'+
   'Original script SHA256: '+originals[script]+'\n','utf8');
 console.log('Prepared optional helper source with observed QQ installation support; original license preserved.');

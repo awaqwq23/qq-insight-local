@@ -1,4 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
+const {log, startupFailed} = require('./startup-log');
+const {errorKind, recordCoreLine} = require('./diagnostics');
+const { app, BrowserWindow, dialog, ipcMain: electronIpc, safeStorage, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -19,11 +21,25 @@ const { registerDatabaseTransfer } = require('./database-transfer');
 const { registerRosterExport } = require('./roster-export');
 const { stopQQ, prepareQQDatabase, findQQExecutable } = require('./qq-session');
 
+// All registered channels are constants owned by the desktop. Never log IPC arguments or results.
+const ipcMain = {
+  handle(channel, handler) {
+    electronIpc.handle(channel, async (...args) => {
+      try { return await handler(...args); }
+      catch (error) {
+        log.record('ipc.failed', {channel, error: errorKind(error)});
+        throw error;
+      }
+    });
+  },
+};
+let quitting = false;
 let mainWindow;
 let core;
 let requestId = 0;
 const pending = new Map();
 const discoveredSources = new Map();
+let discoveryRequest = 0;
 let settingsStore;
 let activeSourceOperation = null;
 let aiCoordinator;
@@ -60,6 +76,7 @@ function coreCommand() {
 function startCore() {
   const { command, args } = coreCommand();
   const dataDir = path.join(app.getPath('userData'), 'data');
+  log.record('core.spawn');
   core = spawn(command, [...args, '--data-dir', dataDir], {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
@@ -82,12 +99,22 @@ function startCore() {
       if (payload.error) waiter.reject(payload.error);
       else waiter.resolve(payload.result);
     } catch {
-      // Ignore a malformed response; the affected request times out.
+      log.record('core.invalid-response');
     }
   });
-  core.stderr.on('data', (chunk) => console.error(`local core: ${chunk}`));
-  core.on('error', (error) => rejectAll({ code: 'CORE_START_FAILED', message: `无法启动本地核心：${error.message}` }));
-  core.on('exit', () => rejectAll({ code: 'CORE_STOPPED', message: '本地核心已经停止，请重启应用。' }));
+  readline.createInterface({input: core.stderr}).on('line', line => recordCoreLine(log, line));
+  core.stdin.on('error', error => {
+    if (!quitting) log.record('core.stdin-error', {error: errorKind(error)});
+    rejectAll({code: 'CORE_STOPPED', message: '本地核心连接已断开。'});
+  });
+  core.on('error', error => {
+    log.record('core.spawn-failed', {error: errorKind(error)});
+    rejectAll({code: 'CORE_START_FAILED', message: '无法启动本地核心，请检查日志和解压文件。'});
+  });
+  core.on('exit', (code, signal) => {
+    log.record(quitting ? 'core.shutdown' : 'core.unexpected-exit', {code, signaled: Boolean(signal)});
+    rejectAll({code: 'CORE_STOPPED', message: '本地核心已经停止，请重启应用。'});
+  });
 }
 
 function rejectAll(error) {
@@ -96,12 +123,16 @@ function rejectAll(error) {
 }
 
 function rpc(method, params = {}) {
+  if (method === 'ai.fail' || method === 'workspace.tool.error' || (method === 'workspace.finish' && params.error)) {
+    log.record('task.failed', {operation: method, cancelled: Boolean(params.cancelled)});
+  }
   if (!core || !core.stdin.writable) return Promise.reject({ code: 'CORE_STOPPED', message: '本地核心未运行。' });
   const id = ++requestId;
   return new Promise((resolve, reject) => {
     const timeoutMs = ['source.prepare', 'source.import', 'source.manual_import', 'archive.export'].includes(method) ? 30 * 60 * 1000 : 120000;
     const timer = setTimeout(() => {
       pending.delete(id);
+      log.record('core.timeout');
       reject({ code: 'CORE_TIMEOUT', message: '本地处理超时，请缩小范围或重启应用。' });
     }, timeoutMs);
     pending.set(id, {
@@ -113,6 +144,7 @@ function rpc(method, params = {}) {
 }
 
 function createWindow() {
+  log.record('window.create');
   mainWindow = new BrowserWindow({
     width: 1540,
     height: 900,
@@ -127,10 +159,37 @@ function createWindow() {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
     },
   });
-  mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  mainWindow.webContents.on('preload-error', (_event, _path, error) => log.record('renderer.preload-error', {error: errorKind(error)}));
+  mainWindow.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
+    if (mainFrame) log.record('renderer.load-failed', {code});
+  });
+  mainWindow.webContents.on('did-finish-load', () => log.record('renderer.loaded'));
+  mainWindow.on('unresponsive', () => log.record('window.unresponsive'));
+  const window = mainWindow;
+  window.loadFile(path.join(__dirname, '..', 'renderer', 'index.html')).catch(error => {
+    if (!quitting && !window.isDestroyed()) startupFailed('window.load-failed', error);
+  });
 }
 
+const goneReasons = new Set(['clean-exit','abnormal-exit','killed','crashed','oom','launch-failed','integrity-failure','memory-eviction']);
+function recordGone(event, details) {
+  log.record(event, {reason: goneReasons.has(details.reason) ? details.reason : 'unknown',
+    code: details.exitCode, gpu: details.type === 'GPU'});
+}
+app.on('child-process-gone', (_event, details) => recordGone('child.gone', details));
+app.on('render-process-gone', (_event, _contents, details) => recordGone('renderer.gone', details));
+electronIpc.on('diagnostics:event', (event, kind) => {
+  if (event.sender === mainWindow?.webContents && ['script-error','resource-error','unhandled-rejection'].includes(kind)) {
+    log.record('renderer.' + kind);
+  }
+});
+ipcMain.handle('diagnostics:open', async () => {
+  if (!log.directory || await shell.openPath(log.directory)) throw new Error('无法打开日志文件夹。');
+  return {opened: true};
+});
+
 app.whenReady().then(async () => {
+  log.record('main.settings-init');
   settingsStore = new SettingsStore(app, safeStorage);
   startCore();
   await rpc('ai.pricing.apply',{catalog:officialPriceCatalog()}).catch(()=>console.warn('历史费用补算失败，已保留原记录。'));
@@ -208,8 +267,10 @@ app.whenReady().then(async () => {
     }finally{mediaBusy=false;}
   }));
   ipcMain.handle('source:discover', async (_, platform = 'qq') => {
+    const request = ++discoveryRequest;
     const extraRoots = process.env.QQ_INSIGHT_SCAN_ROOT ? [process.env.QQ_INSIGHT_SCAN_ROOT] : [];
     const result = await rpc('source.discover', { platform, extra_roots: extraRoots });
+    if (request !== discoveryRequest) throw new Error('已有更新的来源扫描。');
     discoveredSources.clear();
     for (const item of result.items || []) {
       const account = settingsStore.publicValue().accounts[item.account_id] || {};
@@ -323,9 +384,12 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('shell:openExternal', (_, url) => shell.openExternal(url));
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-});
+  log.record('main.ready');
+}).catch(error => startupFailed('main.startup-failed', error));
 
 app.on('before-quit', () => {
+  quitting = true;
+  log.record('main.quitting');
   workspaceCoordinator?.cancel();
   aiCoordinator?.close();
   activeSourceOperation?.controller?.abort();

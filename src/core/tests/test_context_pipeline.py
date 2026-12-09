@@ -159,7 +159,7 @@ class ContextPipelineTest(unittest.TestCase):
                 key=f'image-{i}';self.add_message(conn,key,'group-a','[合成图片]',1000+i)
                 data=png+bytes([i]);md5=hashlib.md5(data).hexdigest()
                 if i<5:(root/(md5+'.png')).write_bytes(data)
-                conn.execute('UPDATE messages SET media_json=? WHERE id=?',(json.dumps([{'type':'image','md5':md5,'local_path':'Z:/missing.png'}]),key))
+                conn.execute('UPDATE messages SET media_json=? WHERE id=?',(json.dumps([{'type':'image','md5':md5,'local_path':str(self.root / 'missing.png')}]),key))
         run=self.start();found=self.app.workspace_agent.tool(run,'a','images',{'conversation_ids':['group-a']})
         self.assertEqual(len(found['items']),5);self.assertEqual(found['missing_images'],2)
         for i,item in enumerate(found['items']):

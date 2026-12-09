@@ -1,0 +1,88 @@
+name: Windows portable synthetic smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/desktop-diagnostics-main]
+    paths:
+      - .github/workflows/windows-portable-smoke.yml
+      - tests/windows-portable-smoke.*
+      - package.json
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    # GitHub lists draft releases only to callers with push access. Do not execute the candidate in this job.
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.download.outputs.digest }}
+      filename: ${{ steps.download.outputs.filename }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: download
+        name: Fetch the versioned release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rel$ ]]
+          file="QQ-Insight-$version-portable.exe"
+          for attempt in {1..60}; do
+            releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+            release=$(jq -c --arg tag "v$version" '.[] | select(.tag_name==$tag)' <<< "$releases")
+            if [[ -n "$release" ]] && jq -e --arg f "$file" '[.assets[] | select(.state=="uploaded") | .name] | contains([$f, ($f+".sha256")])' <<< "$release" >/dev/null; then break; fi
+            sleep 10
+          done
+          mkdir candidate
+          for name in "$file" "$file.sha256"; do
+            id=$(jq -er --arg n "$name" '.assets[] | select(.name==$n and .state=="uploaded") | .id' <<< "$release")
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "candidate/$name"
+          done
+          check=$(awk 'NR==1{print $1}' "candidate/$file.sha256")
+          [[ "$check" =~ ^[a-f0-9]{64}$ ]]
+          echo "$check  candidate/$file" | sha256sum --check
+          echo "digest=$check" >> "$GITHUB_OUTPUT"
+          echo "filename=$file" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-candidate
+          path: candidate/*.exe
+          compression-level: 0
+          retention-days: 1
+
+  portable:
+    needs: candidate
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable-candidate
+          path: candidate
+      - name: Run the packaged GUI and core against synthetic QQ sources
+        shell: pwsh
+        env:
+          FILENAME: ${{ needs.candidate.outputs.filename }}
+          DIGEST: ${{ needs.candidate.outputs.digest }}
+        run: node tests/windows-portable-smoke.cjs "candidate/$env:FILENAME" "$env:DIGEST" smoke-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-portable-smoke-sanitized
+          path: smoke-results/result.json
+          if-no-files-found: ignore
