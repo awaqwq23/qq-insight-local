@@ -95,9 +95,93 @@ class QQSourceAdapter:
         return {"platform": "qq", "supported": True, "items": items, "roots_checked": len(roots)}
 
     @staticmethod
-    def _default_roots() -> list[Path]:
+    def _windows_documents_dirs() -> list[Path]:
+        dirs: list[Path] = []
+        if os.name == "nt":
+            try:
+                import winreg
+
+                for subkey in (
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+                ):
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey) as key:
+                            raw, _ = winreg.QueryValueEx(key, "Personal")
+                            expanded = os.path.expandvars(str(raw)).strip()
+                            if expanded:
+                                dirs.append(Path(expanded))
+                    except OSError:
+                        continue
+            except ImportError:
+                pass
         home = Path.home()
-        values = [home / "Documents" / "Tencent Files", home / "Documents" / "QQ"]
+        dirs.extend([home / "Documents", home / "OneDrive" / "Documents"])
+        return dirs
+
+    @staticmethod
+    def _parse_userdata_info_ini(ini_path: Path) -> list[Path]:
+        if not ini_path.is_file():
+            return []
+        text = ""
+        for encoding in ("utf-8-sig", "utf-16", "gb18030", "latin-1"):
+            try:
+                text = ini_path.read_text(encoding=encoding)
+                break
+            except (UnicodeError, OSError):
+                continue
+        if not text:
+            return []
+        results: list[Path] = []
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith((";", "#", "[")) or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            if key.strip().casefold() == "userdatasavepath":
+                expanded = os.path.expandvars(value.strip().strip('"'))
+                if expanded:
+                    candidate = Path(expanded)
+                    results.append(candidate)
+                    results.append(candidate / "Tencent Files")
+        return results
+
+    @classmethod
+    def _qq_userdata_ini_roots(cls) -> list[Path]:
+        ini_candidates: list[Path] = []
+        public_root = os.environ.get("PUBLIC")
+        if public_root:
+            ini_candidates.append(Path(public_root) / "Documents" / "Tencent" / "QQ" / "UserDataInfo.ini")
+        elif os.name == "nt":
+            ini_candidates.append(Path(r"C:\Users\Public\Documents\Tencent\QQ\UserDataInfo.ini"))
+        for variable, suffix in (
+            ("APPDATA", ("QQ", "UserDataInfo.ini")),
+            ("APPDATA", ("Tencent", "QQ", "UserDataInfo.ini")),
+        ):
+            base = os.environ.get(variable)
+            if base:
+                ini_candidates.append(Path(base).joinpath(*suffix))
+        roots: list[Path] = []
+        for ini_path in ini_candidates:
+            roots.extend(cls._parse_userdata_info_ini(ini_path))
+        return roots
+
+    @classmethod
+    def _default_roots(cls) -> list[Path]:
+        home = Path.home()
+        values: list[Path] = []
+        for docs in cls._windows_documents_dirs():
+            values.append(docs / "Tencent Files")
+            values.append(docs / "QQ")
+        values.append(home / "Tencent Files")
+        values.extend(cls._qq_userdata_ini_roots())
+        if os.name == "nt":
+            for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+                drive = Path(f"{letter}:\\")
+                if not drive.exists():
+                    continue
+                values.append(drive / "Tencent Files")
+                values.append(drive / "Documents" / "Tencent Files")
         for variable, suffix in (
             ("APPDATA", ("Tencent", "QQ")),
             ("LOCALAPPDATA", ("Tencent", "QQ")),
@@ -110,9 +194,15 @@ class QQSourceAdapter:
         roots: list[Path] = []
         seen: set[str] = set()
         for value in values:
-            if value.exists() and str(value).casefold() not in seen:
-                seen.add(str(value).casefold())
-                roots.append(value.resolve())
+            try:
+                if value.exists():
+                    resolved = value.resolve()
+                    key = str(resolved).casefold()
+                    if key not in seen:
+                        seen.add(key)
+                        roots.append(resolved)
+            except OSError:
+                continue
         return roots
 
     def _find_sources(self, root: Path, max_depth: int = 7) -> Iterable[Path]:

@@ -40,11 +40,11 @@ function mediaConfiguration(store,kind){
  if(!profile?.baseUrl||!profile?.model||!apiKey)throw new Error(`请先在设置中保存独立${kind==='vision'?'识图':'语音'} API、模型和密钥。`);
  return {profile:{...profile,apiKeyEncrypted:undefined},apiKey,fingerprint:configurationFingerprint(profile)};
 }
-async function meteredCall({rpc,profile,apiKey,kind,request,data,mime,filename,signal,job_id='',chunk_idx=-1,generateImpl=generate,transcribeImpl=transcribe}){
+async function meteredCall({rpc,profile,apiKey,kind,request,estimatedInputTokens,data,mime,filename,signal,job_id='',chunk_idx=-1,generateImpl=generate,transcribeImpl=transcribe}){
  const speech=kind.endsWith('speech');const seconds=speech?(wavSeconds(data)??300):undefined;
- const reserved=await rpc('ai.call.reserve',{model:modelDescriptor(profile),kind,input_tokens:speech?Math.ceil(seconds*100)+512:Math.max(8192,Buffer.byteLength(request.user||'')+4096),output_tokens:speech?4096:request.max_tokens,seconds,job_id,chunk_idx});
+ const reserved=await rpc('ai.call.reserve',{model:modelDescriptor(profile),kind,input_tokens:speech?Math.ceil(seconds*100)+512:(estimatedInputTokens??Math.max(8192,Buffer.byteLength(request.user||'')+4096)),output_tokens:speech?4096:request.max_tokens,seconds,job_id,chunk_idx});
  try{
-  const response=speech?await transcribeImpl({profile,apiKey,data,mime,filename,signal}):await generateImpl({profile,apiKey,request,signal});
+  const response=speech?await transcribeImpl({profile,apiKey,data,mime,filename,signal}):await generateImpl({profile,apiKey,request:job_id?{...request,session_id:request.session_id||job_id}:request,signal});
   await rpc('ai.call.settle',{attempt:reserved.attempt,usage:response.usage,state:'completed'});
   return {...response,attempt:reserved.attempt,pricing:reserved.pricing};
  }catch(error){await rpc('ai.call.settle',{attempt:reserved.attempt,usage:error.usage,known_not_sent:error.knownNotSent===true,state:signal?.aborted?'cancelled':'failed'});throw error;}

@@ -2,7 +2,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { prepareQQDatabase, sourceSignature, waitForDatabaseSettled, delay } = require('../src/desktop/main/qq-session');
+const {
+  collectLocalProgramQQCandidates,
+  prepareQQDatabase,
+  rankQQCandidates,
+  resolveQQWrapperNode,
+  sourceSignature,
+  waitForDatabaseSettled,
+  delay,
+} = require('../src/desktop/main/qq-session');
 
 (async () => {
   const calls = [];
@@ -32,6 +40,31 @@ const { prepareQQDatabase, sourceSignature, waitForDatabaseSettled, delay } = re
     await waitForDatabaseSettled(source, { quietMs: 0 });
     fs.writeFileSync(`${source}-journal`, 'busy');
     await assert.rejects(waitForDatabaseSettled(source, { timeoutMs: 1 }), { code: 'SOURCE_STILL_BUSY' });
+
+    // Test universal NTQQ wrapper discovery and candidate ranking
+    const programs = path.join(dir, 'Programs');
+    const pluginExe = path.join(programs, 'QQ-With-Plugins-9.9.36', 'QQ.exe');
+    const cleanExe = path.join(programs, 'QQ Manual Versions', '9.9.36', 'QQ.exe');
+    const brokenExe = path.join(programs, 'QQ Broken', 'QQ.exe');
+    for (const exe of [pluginExe, cleanExe, brokenExe]) {
+      fs.mkdirSync(path.dirname(exe), { recursive: true });
+      fs.writeFileSync(exe, 'synthetic');
+    }
+    const cleanWrapper = path.join(path.dirname(cleanExe), 'versions', '9.9.36', 'resources', 'app', 'wrapper.node');
+    fs.mkdirSync(path.dirname(cleanWrapper), { recursive: true });
+    fs.writeFileSync(cleanWrapper, 'synthetic');
+    fs.writeFileSync(path.join(path.dirname(cleanExe), 'versions', 'config.json'), JSON.stringify({ curVersion: '9.9.36' }));
+    const pluginWrapper = path.join(path.dirname(pluginExe), 'versions', '9.9.36', 'resources', 'app', 'wrapper.node');
+    fs.mkdirSync(path.dirname(pluginWrapper), { recursive: true });
+    fs.writeFileSync(pluginWrapper, 'synthetic');
+    assert.equal(resolveQQWrapperNode(cleanExe), cleanWrapper);
+    assert.equal(resolveQQWrapperNode(brokenExe), '');
+    const found = collectLocalProgramQQCandidates(programs);
+    assert.equal(found.length, 3);
+    const ranked = rankQQCandidates([brokenExe, pluginExe, cleanExe]);
+    assert.equal(ranked[0], cleanExe);
+    assert.equal(ranked[1], pluginExe);
+    assert.equal(ranked[2], brokenExe);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

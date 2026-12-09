@@ -19,7 +19,7 @@ async function main(){
  const link=createOutputSettings({store,rpc});
  try{
   const first=await link.saveBudget({output_tokens:131072});
-  assert.equal(first.output_tokens,131072);assert.equal(first.model_output.limits.output_tokens,131072);
+  assert.equal(first.output_tokens,131072);assert.equal(first.model_output.limits.output_tokens,16384);
   assert.equal(open().data.modelProfiles.find(p=>p.id===profile.id).limits.output_tokens,131072,'survives settings restart');
   assert.equal(store.getModelApiKey(profile.id),'synthetic-key');
   const {apiKey,...publicProfile}=profile;
@@ -42,6 +42,16 @@ async function main(){
   await Promise.all([link.saveBudget({output_tokens:131072}),link.saveBudget({output_tokens:65536})]);
   assert.equal(budget.output_tokens,65536);assert.equal(store.data.modelProfiles.find(p=>p.id===profile.id).limits.output_tokens,65536);
   assert.equal(store.getModelApiKey(profile.id),'synthetic-key');
+  const dynamic={id:'dynamic',provider:'openai-compatible',baseUrl:'https://dynamic.test/v1',model:'model-a',apiKey:'synthetic-dynamic',limits:{context_tokens:64000,output_tokens:4096}};
+  store.recordModelCatalog(dynamic,{capabilities:[{id:'model-a',limits:{context_tokens:64000,output_limit_tokens:16000}}]});
+  const beforeDynamic=structuredClone(budget);
+  await assert.rejects(link.saveSettings({modelProfile:{...dynamic,limits:{context_tokens:999999,output_tokens:20000,output_limit_tokens:999999}}}),/超过/);
+  assert.deepEqual(budget,beforeDynamic,'discovered limits reject before budget mutation');
+  await assert.rejects(link.saveSettings({modelProfile:{...dynamic,model:' model-a ',limits:{context_tokens:999999,output_tokens:20000}}}),/超过/);
+  await link.saveSettings({modelProfile:dynamic});
+  await assert.rejects(link.saveSettings({modelProfile:{id:'dynamic',name:'Dynamic',provider:dynamic.provider,baseUrl:dynamic.baseUrl,model:dynamic.model,apiKeyEncrypted:'forged',limits:{output_tokens:20000,output_limit_tokens:999999}}}),/超过/);
+  await assert.rejects(link.saveBudget({output_tokens:20000}),/超过/);
+  assert.equal(store.data.modelProfiles.find(p=>p.id==='dynamic').apiLimits.output_limit_tokens,16000);
   console.log('Output settings passed: linked editors, restart, key preservation, model/context bounds, core failure, disk rollback and serialized saves; synthetic only.');
  }finally{assert.equal(path.dirname(path.resolve(folder)),path.resolve(os.tmpdir()));fs.rmSync(folder,{recursive:true,force:true});}
 }

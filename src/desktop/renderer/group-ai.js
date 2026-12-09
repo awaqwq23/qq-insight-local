@@ -43,8 +43,8 @@ async function openGroupAI(id, tab = 'analysis', feature = '') {
   groupAI.scope = activeScope(); groupAI.conversation = conversation;
   $('#ai-memory-list').replaceChildren();$('#ai-person-id').value='';$('#ai-person-cross-group').checked=false;
   groupAI.jobPage=1;groupAI.itemPage=1;groupAI.selectedJob='';
-  $('#ai-history-jobs').replaceChildren();$('#ai-history-items').replaceChildren();$('#ai-history-summary').textContent='';$('#ai-history-memory').textContent='';$('#ai-history-detail').hidden=true;
-  if($('#ai-history-stages')){$('#ai-history-stages').replaceChildren();$('#ai-history-stages').hidden=true;}
+  $('#ai-history-jobs').replaceChildren();$('#ai-history-items').replaceChildren();$('#ai-history-summary').textContent='';$('#ai-history-summary').hidden=true;$('#ai-history-detail').hidden=true;
+  $('#ai-jobs-pagination').hidden=true;$('#ai-items-pagination').hidden=true;
   const request = ++groupAI.request;
   $('#ai-group-title').textContent = conversation.title;
   $('#ai-status').textContent = '正在读取本群设置…';
@@ -86,8 +86,10 @@ function renderPrompt() {
 }
 function renderCompressionNotice(){$('#ai-compression-note').hidden=$('#ai-compression').value==='off';renderPrompt();}
 function renderGroupSettings(settings) {
-  const values = { 'group-category':'category','group-ai-role':'role','group-self-names':'self_names','group-interests':'interests','group-instructions':'instructions','group-favorite-limit':'favorite_daily_limit','group-favorite-storage':'favorite_storage_mb','group-schedule':'schedule_minutes','group-schedule-feature':'schedule_feature' };
+  const values = { 'group-category':'category','group-ai-role':'role','group-self-names':'self_names','group-interests':'interests','group-instructions':'instructions','group-favorite-limit':'favorite_daily_limit','group-favorite-storage':'favorite_storage_mb','group-schedule':'schedule_minutes' };
   for (const [id,key] of Object.entries(values)) $(`#${id}`).value = settings[key];
+  const scheduleFeature=$('#group-schedule-feature');
+  scheduleFeature.value=[...scheduleFeature.options].some(option=>option.value===settings.schedule_feature)?settings.schedule_feature:scheduleFeature.options[0]?.value||'';
   $('#group-compression').value=settings.compression||'off';$('#group-output-chars').value=settings.output_chars||500;
   $('#group-watch-people').value = settings.watch_people.join(', ');
   $('#group-watch-keywords').value = settings.watch_keywords.join(', ');
@@ -147,7 +149,7 @@ async function guessGroupRole(){
   $('#ai-limit').value=Math.max(500,Number($('#ai-limit').value)||500);
   await startAI(null,'','identity');
 }
-function statusLabel(status) { return ({queued:'等待分析',running:'分析中',completed:'已完成',failed:'失败 / 可继续',cancelled:'已取消',interrupted:'中断 / 可继续',cached:'复用历史',empty:'无新增消息'})[status] || status; }
+function statusLabel(status) { return ({queued:'等待分析',running:'分析中',completed:'已完成',failed:'未完成',cancelled:'已取消',interrupted:'可继续',cached:'复用历史',empty:'无新增消息'})[status] || status; }
 
 async function loadAIMemories(){
   const request=groupAI.request;const scope=groupParams();const container=$('#ai-memory-list');container.textContent='正在读取…';
@@ -162,10 +164,17 @@ function resultCard(item) {
   const userStatus=({confirmed:'已确认',completed:'已完成',ignored:'已忽略',rejected:'已拒绝',saved:'已收藏'})[item.user_status] || '';
   const evidence=(item.evidence_ids||[]).map((id,index)=>`<button class="text-button" data-ai-evidence="${escapeHtml(id)}">原文 ${index+1}</button>`).join('');
   const action=(name,label)=>`<button class="text-button" data-item-action="${name}" data-item-id="${escapeHtml(item.id)}">${label}</button>`;
-  return `<article class="ai-result-card" data-ai-item="${escapeHtml(item.id)}"><div class="section-title"><h3>${escapeHtml(item.title)}</h3>${item.feature==='watch'?`<small>特别关心：${escapeHtml(item.subject||'未配置')}</small>`:''}<span class="tag">${escapeHtml(item.category || '')} ${userStatus}${item.locked?' · 已锁定':''}</span></div><p>${escapeHtml(item.correction || item.body)}</p>${item.owner?`<small>责任 / 关系：${escapeHtml(item.owner)}　截止：${escapeHtml(item.due_text || '未知')}${item.due_at?`（${escapeHtml(item.due_at)}）`:''}</small>`:''}${item.uncertainty?`<p class="field-hint">待核实：${escapeHtml(item.uncertainty)}</p>`:''}${(item.drafts||[]).map(text=>`<div class="ai-draft"><p>${escapeHtml(text)}</p><button class="text-button" data-copy-draft>${item.feature==='style'?'复制风格 Prompt':'复制草稿'}</button></div>`).join('')}<div>${evidence}</div><div class="ai-item-actions">${item.feature==='collection'?action('save_favorite','加入收藏')+action('rejected','不喜欢')+(item.automatic?action('undo_favorite','撤销自动收藏'):''):action('confirmed','确认')+(item.feature==='work'?action('completed','完成'):'')+action('ignored','忽略')}${action(item.locked?'unlock':'lock',item.locked?'解锁':'锁定')}${item.feature==='profile'?action('forget','忘记此推断并暂停记忆'):''}</div><details><summary>更正内容</summary><textarea class="ai-correction" maxlength="4000">${escapeHtml(item.correction||item.body)}</textarea>${action('correct','保存更正并锁定')}</details></article>`;
+  const meta=[item.category,userStatus,item.locked?'已锁定':''].filter(Boolean).join(' · ');
+  const actions=item.feature==='collection'?action('save_favorite','加入收藏')+action('rejected','不喜欢')+(item.automatic?action('undo_favorite','撤销自动收藏'):''):action('confirmed','确认')+(item.feature==='work'?action('completed','完成'):'')+action('ignored','忽略');
+  return `<article class="ai-result-card" data-ai-item="${escapeHtml(item.id)}"><div class="section-title"><h3>${escapeHtml(item.title)}</h3>${meta?`<span class="tag">${escapeHtml(meta)}</span>`:''}</div><p>${escapeHtml(item.correction || item.body)}</p>${(item.drafts||[]).map(text=>`<div class="ai-draft"><p>${escapeHtml(text)}</p><button class="text-button" data-copy-draft>${item.feature==='style'?'复制风格 Prompt':'复制草稿'}</button></div>`).join('')}<details class="ai-result-more"><summary>来源与操作</summary>${item.owner?`<small>责任 / 关系：${escapeHtml(item.owner)}　截止：${escapeHtml(item.due_text || '未知')}${item.due_at?`（${escapeHtml(item.due_at)}）`:''}</small>`:''}${item.uncertainty?`<p class="field-hint">待核实：${escapeHtml(item.uncertainty)}</p>`:''}${evidence?`<div>${evidence}</div>`:''}<div class="ai-item-actions">${actions}${action(item.locked?'unlock':'lock',item.locked?'解锁':'锁定')}${item.feature==='profile'?action('forget','忘记此推断并暂停记忆'):''}</div><details><summary>更正内容</summary><textarea class="ai-correction" maxlength="4000">${escapeHtml(item.correction||item.body)}</textarea>${action('correct','保存更正并锁定')}</details></details></article>`;
 }
-function durationLabel(seconds){const value=Math.max(0,Number(seconds)||0);return value<1?'不足 1 秒':value<60?`${Math.round(value)} 秒`:`${Math.floor(value/60)} 分 ${Math.round(value%60)} 秒`;}
-function compressionDescription(coverage){const reuse=coverage?.reused_messages?`复用 ${formatNumber(coverage.reused_messages)} 条已分析来源的压缩上下文 · 新读 ${formatNumber(coverage.raw_messages)} 条 · `:'';const c=coverage?.compression,h=coverage?.hierarchical;return reuse+(coverage?.output_chars?`目标 ${formatNumber(coverage.output_chars)} 字${h?'（最终汇总）':'/段'}`:'')+(h?` · 分段汇总：${formatNumber(h.map_chunks)} 段读取、${formatNumber(h.merge_calls)} 次汇总、${formatNumber(h.levels)} 层；请核实原文。`:'')+(c?` · ${c.mode==='strong'?'强力':'适度'}有损压缩：${formatNumber(c.original_messages)} 条 → ${formatNumber(c.sent_messages)} 条代表消息，折叠 ${formatNumber(c.folded)} 条，截短 ${formatNumber(c.shortened)} 处；材料 ${formatNumber(c.original_bytes)} → ${formatNumber(c.compressed_bytes)} 字节（非实际Token）；可能遗漏或失真，请核实原文。`:'');}
+function jobCard(job,jobId,feature){
+  const coverage=job.coverage||{},selected=Number(coverage.selected||0),completed=Number(coverage.completed_messages??selected??0);
+  const summary=job.error||(['failed','cancelled','interrupted'].includes(job.status)?`已完成 ${formatNumber(completed)} / ${formatNumber(selected)} 条消息`:`${formatNumber(selected)} 条消息`);
+  const when=new Date(job.created_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  const actions=['failed','cancelled','interrupted'].includes(job.status)?`<button class="outline-button" data-resume-job="${escapeHtml(job.id)}">继续</button><button class="text-button" data-delete-job="${escapeHtml(job.id)}">删除</button>`:'';
+  return `<article class="ai-job ${job.id===jobId?'selected':''}"><button class="ai-job-open" data-report-job="${escapeHtml(job.id)}"><span class="ai-job-copy"><span class="ai-job-title">${escapeHtml(job.feature_name||feature)}</span><small>${escapeHtml(when)} · ${escapeHtml(String(summary).slice(0,160))}</small></span><span class="tag">${escapeHtml(statusLabel(job.status))}</span></button>${actions?`<div class="ai-job-actions">${actions}</div>`:''}</article>`;
+}
 async function loadAIHistory(jobId = groupAI.selectedJob) {
   if (!groupAI.conversation) return;
   const previousJob=groupAI.selectedJob;
@@ -175,31 +184,26 @@ async function loadAIHistory(jobId = groupAI.selectedJob) {
   if(!$('#ai-history-jobs').querySelector('.ai-job'))$('#ai-history-jobs').innerHTML='<p class="muted">正在读取本群分析记录…</p>';
   $('#ai-history-jobs').setAttribute('aria-busy','true');
   $('#ai-history-detail').hidden=!jobId;
+  $('#ai-items-pagination').hidden=true;
   $('#ai-history-detail').setAttribute('aria-busy',jobId?'true':'false');
-  if(jobId && previousJob!==jobId){$('#ai-history-summary').textContent='正在读取本次分析详情…';$('#ai-history-items').innerHTML='<p class="muted">正在读取详细结果…</p>';}
+  if(jobId && previousJob!==jobId){$('#ai-history-summary').hidden=false;$('#ai-history-summary').textContent='正在读取本次分析详情…';$('#ai-history-items').innerHTML='<p class="muted">正在读取详细结果…</p>';}
   $('#ai-history-jobs').querySelectorAll('.ai-job').forEach(card=>card.classList.toggle('selected',card.querySelector('[data-report-job]')?.dataset.reportJob===jobId));
   try {
     const result=await rpc('ai.history',{...groupParams(),feature,job_id:jobId,job_page:groupAI.jobPage,job_page_size:12,item_page:groupAI.itemPage,item_page_size:10});
     if (!sameGroup(request) || historyRequest !== groupAI.historyRequest || $('#ai-history-feature').value !== feature) return;
-    const memory=result.memory || {items:0,people:0};
-    $('#ai-history-memory').textContent=`已沉淀本群长期记忆 ${memory.items || 0} 条${memory.people?`，含 ${memory.people} 位成员`:''}；后续 AI 操作会读取并继续完善。`;
-    const coverage=result.report?.coverage;
-    $('#ai-history-detail').hidden=!jobId;
-    $('#ai-history-summary').textContent=(result.report?.summary || '本次没有可显示的详细结果。')+(coverage?`\n分析 ${coverage.selected} 条消息 · 已完成 ${coverage.completed_messages??coverage.selected} 条 · ${coverage.completed_chunks??0}/${coverage.chunks} 个分块 · 图片/未知消息 ${coverage.media_or_unknown} 条${coverage.start?'\n消息时间：'+formatTime(coverage.start)+' 至 '+formatTime(coverage.end):''}`:'');
-    if(coverage?.scope==='account_groups_person')$('#ai-history-summary').textContent+='\n跨群人物：'+coverage.person_id+' · 当前账号 '+coverage.source_groups+' 个已导入群。';
-    if(coverage?.has_more)$('#ai-history-summary').textContent+='\n范围内还有更多消息，本次未全部覆盖；可增加条数或使用增量范围继续。';
-    if(coverage?.watch_people?.length)$('#ai-history-summary').textContent+='\n逐人总结：'+coverage.watch_people.map(person=>person.target+' · '+({completed:'已分析',no_messages:'当前范围无消息',partial:'部分完成',pending:'待分析'}[person.status]||person.status)+' '+person.selected+' 条').join('；');
-    if(coverage)$('#ai-history-summary').textContent+='\n'+compressionDescription(coverage);
-    if(coverage?.validation_notes?.length)$('#ai-history-summary').textContent+='\n'+coverage.validation_notes.join('\n');
-    let stages=$('#ai-history-stages');if(!stages){stages=document.createElement('details');stages.id='ai-history-stages';$('#ai-history-detail').append(stages);}
-    stages.hidden=!coverage?.hierarchical;stages.innerHTML=coverage?.hierarchical?'<summary>分段与汇总过程（前100个阶段）</summary>'+(result.report?.stages||[]).map(stage=>`<article class="ai-job"><strong>${formatNumber(stage.index+1)} · ${stage.stage==='reduce'?'第'+formatNumber(stage.level)+'层汇总':'读取摘要'} · ${escapeHtml(statusLabel(stage.status))}</strong><p>${escapeHtml(stage.summary||'尚未生成摘要')}</p></article>`).join(''):'';
     const items=(result.report?.items || result.items || []).filter(item=>!item.forgotten);
-    $('#ai-history-items').innerHTML=items.map(resultCard).join('') || '<div class="empty">本页没有可显示结果。</div>';
-    $('#ai-history-jobs').innerHTML=result.jobs.map(job=>{const c=job.coverage||{};const range=c.start?`${formatTime(c.start)} 至 ${formatTime(c.end)}`:'本次范围无消息';return `<article class="ai-job ${job.id===jobId?'selected':''}"><button class="ai-job-open" data-report-job="${escapeHtml(job.id)}"><span class="ai-job-title">${escapeHtml(new Date(job.created_at).toLocaleString('zh-CN'))} · ${escapeHtml(job.feature_name || feature)}</span><span class="tag">${escapeHtml(statusLabel(job.status))}</span><span>耗时 ${escapeHtml(durationLabel(job.duration_seconds))} · 已完成 ${formatNumber(c.completed_messages||0)} / ${formatNumber(c.selected||0)} 条消息${c.failed_stage?' · 失败于'+(c.failed_stage==='reduce'?'汇总阶段':'含 '+formatNumber(c.failed_chunk_messages||0)+' 条消息的读取分块'):''} · ${formatNumber(c.chunks||0)} 个分块</span><small>消息时间：${escapeHtml(range)}</small><small>${escapeHtml(compressionDescription(c))}</small><small>${escapeHtml(job.model)} · ${formatNumber(job.usage.charged_tokens)} Token · ${escapeHtml(jobCost(job.calls||[],job.usage))}${job.usage.unknown_calls?'（含待核对预占）':''}</small></button>${['failed','cancelled','interrupted'].includes(job.status)?`<button class="outline-button" data-resume-job="${escapeHtml(job.id)}">继续未完成分块</button><button class="text-button" data-delete-job="${escapeHtml(job.id)}">删除失败记录</button>`:''}${job.error?`<small class="ai-job-error">${escapeHtml(job.error)}</small>`:''}<details><summary>逐次用量与费用</summary><div class="usage-scroll"><table class="usage-table"><tbody>${renderUsageRows(job.calls||[])}${job.calls_has_more?'<tr><td colspan="3">这里只显示最近200次调用，完整明细请在设置中分页查看。</td></tr>':''}</tbody></table></div></details></article>`;}).join('') || '<div class="empty">本功能还没有分析调用记录。</div>';
-    const jobPaging=result.pagination?.jobs || {page:1,total:result.jobs.length,has_more:false};
+    const summary=String(result.report?.summary || '').trim();
+    $('#ai-history-detail').hidden=!jobId;
+    $('#ai-history-summary').hidden=!jobId||!summary;
+    $('#ai-history-summary').textContent=jobId?summary:'';
+    $('#ai-history-items').innerHTML=jobId?(items.map(resultCard).join('')||'<div class="empty">这次分析没有保存结果。</div>'):'';
+    $('#ai-history-jobs').innerHTML=(result.jobs||[]).map(job=>jobCard(job,jobId,feature)).join('') || '<div class="empty">本功能还没有分析调用记录。</div>';
+    const jobPaging=result.pagination?.jobs || {page:1,page_size:12,total:(result.jobs||[]).length,has_more:false};
+    $('#ai-jobs-pagination').hidden=(jobPaging.total||0)<=(jobPaging.page_size||12);
     $('#ai-jobs-page-state').textContent=`第 ${jobPaging.page} 页 · 共 ${jobPaging.total} 次调用`;
     $('#ai-jobs-prev').disabled=jobPaging.page<=1;$('#ai-jobs-next').disabled=!jobPaging.has_more;
-    const itemPaging=result.pagination?.items || {page:1,total:items.length,has_more:false};
+    const itemPaging=result.pagination?.items || {page:1,page_size:10,total:items.length,has_more:false};
+    $('#ai-items-pagination').hidden=!jobId||(itemPaging.total||0)<=(itemPaging.page_size||10);
     $('#ai-items-page-state').textContent=`第 ${itemPaging.page} 页 · 共 ${itemPaging.total} 条详情`;
     $('#ai-items-prev').disabled=itemPaging.page<=1;$('#ai-items-next').disabled=!itemPaging.has_more;
     $('#ai-history-items').querySelectorAll('[data-ai-evidence]').forEach(button=>button.addEventListener('click',()=>openMessageContext(button.dataset.aiEvidence)));
@@ -213,7 +217,7 @@ async function loadAIHistory(jobId = groupAI.selectedJob) {
     $('#ai-history-jobs').querySelectorAll('[data-resume-job]').forEach(button=>button.addEventListener('click',()=>{ $('#ai-feature').value=feature;startAI(null,button.dataset.resumeJob); }));
   } catch {
     if(sameGroup(request) && historyRequest===groupAI.historyRequest){
-      if(jobId){$('#ai-history-detail').hidden=false;$('#ai-history-summary').textContent='历史详情读取失败，已保留当前选择。请点击“刷新”重试。';}
+      if(jobId){$('#ai-history-detail').hidden=false;$('#ai-history-summary').hidden=false;$('#ai-history-summary').textContent='历史详情读取失败，已保留当前选择。请点击“刷新”重试。';$('#ai-items-pagination').hidden=true;}
       else if(!$('#ai-history-jobs').querySelector('.ai-job'))$('#ai-history-jobs').innerHTML='<div class="empty">历史结果读取失败，请点击“刷新”重试。</div>';
     }
   } finally {
@@ -221,8 +225,88 @@ async function loadAIHistory(jobId = groupAI.selectedJob) {
   }
 }
 
-const budgetUI={loadVersion:0,editVersion:0,saving:false};
+const budgetUI={loadVersion:0,editVersion:0,saving:false,probing:false,officialTextPrice:null};
 const budgetFields=[['budget-per-run','per_run_tokens'],['budget-daily','daily_tokens'],['budget-monthly','monthly_tokens'],['budget-output','output_tokens'],['budget-input-price','input_price'],['budget-output-price','output_price'],['budget-cost','monthly_cost'],['budget-currency','currency'],['budget-price-model','price_model']];
+function recommendedBudgetForModel(profile){
+  const limits=profile?.limits||{};
+  const testedContext=limits.test?.reported_context_tokens||0;
+  const context=Math.max(2048,testedContext||limits.context_tokens||32768);
+  const outputLimit=Math.min(16384,limits.output_limit_tokens||limits.output_tokens||Math.min(16384,Math.floor(context/4)),context-1024);
+  const output=Math.max(512,Math.min(16384,outputLimit));
+  const perRun=Math.min(10000000,Math.max(60000,Math.min(context*4,2000000)));
+  const daily=Math.min(100000000,Math.max(perRun*5,300000));
+  const monthly=Math.min(1000000000,Math.max(daily*15,3000000));
+  return {context,output,per_run_tokens:perRun,daily_tokens:daily,monthly_tokens:monthly,tested:limits.test||null};
+}
+function estimateBudgetCost(totalTokens,price){
+  if(!price||price.unit==='second'||price.input_price==null||price.output_price==null)return null;
+  const tokens=Math.max(0,Number(totalTokens)||0);
+  // Typical QQ chat analysis mix: ~85% input tokens + ~15% output tokens.
+  const blendedPerMillion=price.input_price*0.85+price.output_price*0.15;
+  const cost=(tokens/1000000)*blendedPerMillion;
+  return {cost,currency:price.currency||'CNY'};
+}
+function formatCostEstimate(estimate){
+  if(!estimate)return '暂无官方参考价';
+  const amount=estimate.cost>=0.01?estimate.cost.toFixed(2):estimate.cost.toFixed(4);
+  return `约 ${amount} ${estimate.currency}`;
+}
+function renderBudgetRecommendation(){
+  const box=$('#budget-recommendation-box');if(!box)return;
+  const profile=state.settings?.modelProfiles?.find(item=>item.id===state.settings.activeModelProfileId);
+  const rec=recommendedBudgetForModel(profile);
+  const price=budgetUI.officialTextPrice;
+  const curPerRun=Number($('#budget-per-run')?.value)||0;
+  const curDaily=Number($('#budget-daily')?.value)||0;
+  const curMonthly=Number($('#budget-monthly')?.value)||0;
+  const testedText=rec.tested
+    ? `最近低消耗测试：成功验证 ${formatNumber(rec.tested.successful_messages)} 条合成消息（输入 ${formatNumber(rec.tested.successful_input_tokens)} Token${rec.tested.reported_context_tokens?'，接口上限 '+formatNumber(rec.tested.reported_context_tokens)+' Token':''}）。`
+    : '点击「低消耗测试最大值」可仅消耗少量 Token（≤12,000 Token）实测当前接口可用容量。';
+  const priceNote=price
+    ? `按 ${escapeHtml(price.provider)} 官方参考价（输入 ${price.input_price} / 输出 ${price.output_price} ${escapeHtml(price.currency)}/百万 Token，按 85% 输入 + 15% 输出估算，仅供参考）`
+    : '当前模型暂无官方参考价，仍可正常套用推荐 Token 上限。';
+  box.innerHTML=`<div class="budget-rec-head"><strong>推荐最大值与用满预计花费</strong><span>${escapeHtml(profile?.model||'未选择模型')} · 上下文 ${formatNumber(rec.context)} Token</span></div>`
+    +`<p class="field-hint">${escapeHtml(testedText)}</p>`
+    +`<div class="budget-rec-grid">`
+    +`<div><small>推荐单次上限</small><strong>${formatNumber(rec.per_run_tokens)} Token</strong><span>用满 ${escapeHtml(formatCostEstimate(estimateBudgetCost(rec.per_run_tokens,price)))}</span></div>`
+    +`<div><small>推荐每日上限</small><strong>${formatNumber(rec.daily_tokens)} Token</strong><span>用满 ${escapeHtml(formatCostEstimate(estimateBudgetCost(rec.daily_tokens,price)))}</span></div>`
+    +`<div><small>推荐每月上限</small><strong>${formatNumber(rec.monthly_tokens)} Token</strong><span>用满 ${escapeHtml(formatCostEstimate(estimateBudgetCost(rec.monthly_tokens,price)))}</span></div>`
+    +`<div><small>推荐单条回复输出</small><strong>${formatNumber(rec.output)} Token</strong><span>每次独立，不共享</span></div>`
+    +`</div>`
+    +`<p class="field-hint">当前已填额度用满预计花费：单次 ${escapeHtml(formatCostEstimate(estimateBudgetCost(curPerRun,price)))} · 每日 ${escapeHtml(formatCostEstimate(estimateBudgetCost(curDaily,price)))} · 每月 ${escapeHtml(formatCostEstimate(estimateBudgetCost(curMonthly,price)))}。${priceNote}</p>`;
+}
+async function probeBudgetMax(){
+  if(budgetUI.probing)return;
+  const profile=state.settings?.modelProfiles?.find(item=>item.id===state.settings.activeModelProfileId);
+  if(!profile?.model){$('#ai-budget-status').textContent='请先在「模型接口」保存可用的文字模型与 API Key。';return;}
+  budgetUI.probing=true;
+  const btn=$('#budget-probe-max');if(btn)btn.disabled=true;
+  $('#ai-budget-status').textContent='正在低消耗探测当前模型可用容量（最多预占 12,000 Token）…';
+  try{
+    const result=await window.qqInsight.testCapacity({profileId:profile.id,maxMessages:256,maxTokens:12000});
+    adoptSettings(result.settings);
+    renderBudgetRecommendation();
+    await loadUsage();
+    $('#ai-budget-status').textContent=`低消耗测试完成：成功验证 ${formatNumber(result.successful_messages)} 条（输入 ${formatNumber(result.successful_input_tokens)} Token），已更新下方推荐最大值与预计花费。`;
+  }catch(error){
+    $('#ai-budget-status').textContent='低消耗测试未完成：'+errorMessage(error);
+    await loadUsage();
+  }finally{
+    budgetUI.probing=false;
+    if(btn)btn.disabled=false;
+  }
+}
+function applyRecommendedBudget(){
+  const profile=state.settings?.modelProfiles?.find(item=>item.id===state.settings.activeModelProfileId);
+  const rec=recommendedBudgetForModel(profile);
+  $('#budget-per-run').value=rec.per_run_tokens;
+  $('#budget-daily').value=rec.daily_tokens;
+  $('#budget-monthly').value=rec.monthly_tokens;
+  $('#budget-output').value=Math.min(Number($('#budget-output').max)||16384,rec.output);
+  budgetUI.editVersion++;
+  renderBudgetRecommendation();
+  $('#ai-budget-status').textContent='已填入当前模型的推荐最大值，点击「保存 AI 预算」即可生效。';
+}
 function renderAIBudget(budget,fill=true){
   const linked=budget.model_output,profile=state.settings?.modelProfiles?.find(item=>item.id===linked?.profile_id);
   if(profile&&profile.model===linked.model&&profile.baseUrl===linked.baseUrl){profile.limits=linked.limits;if(state.editingModelProfileId===profile.id&&!settingsUI.textDirty){++capacityUI.request;renderCapacity(profile.limits);}}
@@ -231,8 +315,10 @@ function renderAIBudget(budget,fill=true){
     const limit=budget.limits?.[key];if(limit){node.min=limit.min;node.max=limit.max;node.step='1';}
   }
   const model=state.settings?.modelProfiles?.find(item=>item.id===state.settings.activeModelProfileId),output=model?.limits?.output_tokens;
-  $('#budget-effective-output').textContent=output?`已保存输出额度：预算 ${formatNumber(budget.output_tokens)}，当前模型 ${formatNumber(output)}；实际单次最多 ${formatNumber(Math.min(budget.output_tokens,output))} Token，还受输入与上下文、预算剩余额度约束。`:'群画像长报告推荐65536输出Token；请同时检查模型设置中的输出额度，实际取两者较小值。';
+  $('#budget-output').max=Math.min(budget.limits?.output_tokens?.max||1000000,model?.limits?.output_limit_tokens||1000000,(model?.limits?.context_tokens||10001024)-1024);
+  $('#budget-effective-output').textContent=output?`已保存每条回复额度：预算 ${formatNumber(budget.output_tokens)}，当前模型 ${formatNumber(output)}；每次独立上限 ${formatNumber(Math.min(16384,budget.output_tokens,output))} Token，中间总结不另锁3000；同一对话不共享。3000–10000只作篇幅建议，可更短或更长。`:'每条回复独立最多16384 Token；3000–10000只是建议，不设最低篇幅，中间总结也不单独锁在3000。';
   $('#ai-budget-usage').textContent=`今日已用/预占 ${formatNumber(budget.daily_used)} / ${formatNumber(budget.daily_tokens)} Token，剩余 ${formatNumber(Math.max(0,budget.daily_tokens-budget.daily_used))}；本月 ${formatNumber(budget.monthly_used)} / ${formatNumber(budget.monthly_tokens)} Token；费用 ${budget.monthly_cost_used==null?'未知':Number(budget.monthly_cost_used).toFixed(4)+' '+budget.currency}；待核对请求 ${budget.uncertain_requests||0}；各币种费用：${Object.entries(budget.cost_totals||{}).map(([currency,cost])=>Number(cost).toFixed(6)+' '+currency).join(' / ')||'尚无'}；未知定价 ${budget.unknown_price_calls||0} 次`;
+  renderBudgetRecommendation();
 }
 async function loadAIBudget(){
   const request=++budgetUI.loadVersion;const edit=budgetUI.editVersion;
@@ -258,7 +344,24 @@ async function saveAIBudget(event,useMaximum=false){
   finally{budgetUI.saving=false;form.querySelectorAll('button').forEach(button=>button.disabled=false);}
 }
 
+function prepareHistoryUI(){
+  const memoryPanel=$('#ai-memory-list')?.closest('details');
+  if(memoryPanel){
+    memoryPanel.classList.add('ai-memory-panel');
+    const summary=memoryPanel.querySelector('summary');if(summary)summary.textContent='长期记忆';
+    const hint=memoryPanel.querySelector('.field-hint');if(hint)hint.textContent='记忆只用于本群。更正后会锁定；忘记会暂停更新。';
+    $('#ai-settings-panel .ai-checks')?.after(memoryPanel);
+  }
+  $('#ai-history-memory')?.remove();
+  document.querySelector('#group-ai-view .group-ai-top small.muted')?.remove();
+  $('#ai-jobs-prev').parentElement.id='ai-jobs-pagination';
+  $('#ai-items-prev').parentElement.id='ai-items-pagination';
+  const detailTitle=$('#ai-history-detail h3');if(detailTitle)detailTitle.textContent='本次结果';
+  $('#ai-close-detail').textContent='收起';
+}
+
 document.addEventListener('DOMContentLoaded',()=>{
+  prepareHistoryUI();
   attachConversationActions();
   document.addEventListener('click', event => {
     const menu = $('#conversation-tools');
@@ -288,6 +391,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   $('#ai-items-next').addEventListener('click',()=>{groupAI.itemPage++;loadAIHistory();});
   window.qqInsight?.onAIProgress?.(payload=>{if(payload.conversation_id===groupAI.conversation?.id&&payload.account_id===groupAI.scope?.account_id)$('#ai-status').textContent=payload.message;});
   $('#ai-budget-form').addEventListener('submit',event=>saveAIBudget(event));
-  $('#ai-budget-form').addEventListener('input',()=>{budgetUI.editVersion++;$('#ai-budget-status').textContent='预算已修改，尚未保存。';});
+  $('#ai-budget-form').addEventListener('input',()=>{budgetUI.editVersion++;$('#ai-budget-status').textContent='预算已修改，尚未保存。';renderBudgetRecommendation();});
   $('#budget-use-maximum').addEventListener('click',event=>saveAIBudget(event,true));
+  $('#budget-probe-max')?.addEventListener('click',probeBudgetMax);
+  $('#budget-apply-recommended')?.addEventListener('click',applyRecommendedBudget);
+  window.qqInsight?.onCapacityProgress?.(payload=>{if(budgetUI.probing)$('#ai-budget-status').textContent=payload.message;});
 });

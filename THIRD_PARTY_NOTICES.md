@@ -1,6 +1,6 @@
 # 第三方组件、许可证与致谢
 
-本清单针对 QQ Insight 0.18.2-rel 的实际构建，核查日期为2026-10-27。本项目自有代码采用 [MIT](LICENSE)，第三方的版权、许可、例外及商标权仍分别保留，不因本项目采用MIT而改变。
+本清单随 QQ Insight 0.18.15-rel 提供，沿用 2026-10-27 核查的许可证原文。本项目自有代码采用 [MIT](LICENSE)，第三方的版权、许可、例外及商标权仍分别保留，不因本项目采用MIT而改变。
 
 ## 程序与发行包中的组件
 
@@ -35,7 +35,7 @@ Electron内的Chromium、Node.js、V8、FFmpeg、ICU、BoringSSL等各自许可�
 
 | 项目及作者 | 本项目借助的内容 | 分发与许可边界 |
 | --- | --- | --- |
-| [qq-win-db-key](https://github.com/QQBackup/qq-win-db-key)，LY/Young-Lord及QQBackup贡献者 | 自动读取功能调用用户另行准备的NTQQ密钥助手 | **不进入源码仓库或便携包**。采用[自定义非商用许可第1版](https://github.com/QQBackup/qq-win-db-key/blob/master/LICENSE)，不是MIT；使用和修改须独立遵守其原文及文件声明 |
+| [qq-win-db-key](https://github.com/QQBackup/qq-win-db-key)，LY/Young-Lord及QQBackup贡献者 | 自动读取功能调用独立的NTQQ密钥助手 | **不进入单文件便携程序或源码仓库**。用户要求的完整ZIP在程序旁独立附带脚本、原始README与LICENSE；0.18.7仅扩展安装定位，附完整修改源码及MODIFICATIONS.txt，修改日期2026-11-09。采用[自定义非商用许可第1版](https://github.com/QQBackup/qq-win-db-key/blob/master/LICENSE)，不是MIT；使用和修改须独立遵守原文及文件声明 |
 | [QQDecrypt](https://github.com/QQBackup/QQDecrypt)，LY/Young-Lord及QQBackup贡献者 | QQ数据库解密与格式研究资料入口 | 通过链接引用，不捆绑文档；[上游自定义非商用许可](https://github.com/QQBackup/QQDecrypt/blob/main/LICENSE)独立保留 |
 | [CC Switch](https://github.com/farion1231/cc-switch)，Jason Young | API设置界面的集中配置管理思路参考 | 当前是独立界面实现，不是运行依赖；致谢并保留[上游MIT声明](licenses/CC-Switch-MIT.txt) |
 

@@ -15,6 +15,10 @@
 - `workspace.chat.get(session_id,account_id,offset=0,limit=50)`：当前分支的问答与附件；默认最近50轮，offset向更早轮次翻页，返回分支末端与当前head。
 - `workspace.chat.rename(session_id,account_id,title)`：1–80字。
 - `workspace.chat.select(session_id,account_id,head_id)`：选择本对话已有分支后继续；运行中不能切换分支。
+
+桌面输入时在当前应用的本机存储中保存草稿文字、被修改的问题 ID 和附件引用，按账号、来源会话和对话区分；显式切换分支时分别保存和恢复。首次创建对话时，输入框里新写的文字随新对话保留。提交后以 client_id 显示本地消息，进度和完成通知只更新对应任务。草稿不进入模型请求或聊天备份，发送时才提交本条文字和选定附件。
+
+桌面 `workspace:cancel` 接收当前账号的 `account_id` 和 `session_id`，取消目标对话中正在执行和排队的请求。`workspace:status` 的 `runs` 可在窗口重载后恢复停止按钮。`workspace:progress` 的结束通知包含 `finished: true`、`client_id`、`account_id` 和 `session_id`；最终消息状态由核心回读。
 - 主进程私有`workspace.begin(account_id,question,session_id="",edit_run_id="",context_bytes=40000)`：省略session_id则创建独立新对话；指定edit_run_id时从被编辑轮次的父节点继续，仅可编辑本对话当前分支。每个对话同时只准一个运行任务。
 
 上述chat管理接口列入受限界面RPC；begin/tool/finish和预算结算仍只在主进程。运行、进度与结果携带session_id。账号及对话选择变化后的迟到结果不能渲染到新对话。

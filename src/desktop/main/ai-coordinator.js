@@ -80,7 +80,7 @@ function createAICoordinator({ rpc, settings, progress = () => {}, generateImpl 
         await waitForTokens(profile,tokens,controller.signal,emit);
         textSent=true;
         let response;
-        try{response = await generateImpl({ profile, apiKey, request:{...request,images:[],user,system,json_mode:true}, signal: controller.signal });}
+        try{response = await generateImpl({ profile, apiKey, request:{...request,images:[],user,system,json_mode:true,session_id:active.jobId}, signal: controller.signal });}
         catch(error){
           const retries=rateRetries.get(request.index)||0;
           if(error.code==='MODEL_RATE_LIMIT'&&error.rateKind!=='quota'&&error.knownNotSent===true&&retries<2&&!controller.signal.aborted){
@@ -138,7 +138,7 @@ function registerAI({ ipcMain, rpc, settings, window, ipcSafe, busy }) {
         if (busy()) break;
         try {
           const group = await rpc('group.get', { conversation_id: input.conversation_id, account_id: input.account_id });
-          if (!group.schedule_minutes || group.schedule_feature !== input.feature || (input.feature === 'profile' && !group.remember)) continue;
+          if (!group.schedule_minutes || group.schedule_feature !== input.feature || input.feature === 'profile') continue;
           await coordinator.run(input);
         } catch (error) {
           const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:progress', { ...input, message: error.message || '定时分析未完成，请检查设置。', running: false });

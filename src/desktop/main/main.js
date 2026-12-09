@@ -16,7 +16,7 @@ const { registerAI } = require('./ai-coordinator');
 const { registerWorkspaceAgent } = require('./workspace-agent');
 const { registerDatabaseTransfer } = require('./database-transfer');
 const { registerRosterExport } = require('./roster-export');
-const { stopQQ, prepareQQDatabase } = require('./qq-session');
+const { stopQQ, prepareQQDatabase, findQQExecutable } = require('./qq-session');
 
 let mainWindow;
 let core;
@@ -157,11 +157,11 @@ app.whenReady().then(async () => {
     if (error) throw new Error(error);
   }));
   let capacityController=null;
-  aiCoordinator = registerAI({ ipcMain, rpc, settings: () => settingsStore, window: () => mainWindow, ipcSafe, busy: () => Boolean(activeSourceOperation)||Boolean(capacityController)||Boolean(workspaceCoordinator?.status().running) });
-  workspaceCoordinator=registerWorkspaceAgent({ipcMain,rpc,settings:()=>settingsStore,window:()=>mainWindow,ipcSafe,busy:()=>Boolean(activeSourceOperation)||Boolean(capacityController)||Boolean(aiCoordinator?.status().running),dialog,shell});
+  aiCoordinator = registerAI({ ipcMain, rpc, settings: () => settingsStore, window: () => mainWindow, ipcSafe, busy: () => Boolean(activeSourceOperation)||Boolean(capacityController) });
+  workspaceCoordinator=registerWorkspaceAgent({ipcMain,rpc,settings:()=>settingsStore,window:()=>mainWindow,ipcSafe,busy:()=>Boolean(activeSourceOperation),dialog,shell});
   ipcMain.handle('settings:get', () => settingsStore.publicValue());
   ipcMain.handle('settings:save', ipcSafe((_, input) => outputSettings.saveSettings(input)));
-  ipcMain.handle('model:limits',(_,input={})=>limitsFor({provider:String(input.provider||''),baseUrl:String(input.baseUrl||''),model:String(input.model||'')}));
+  ipcMain.handle('model:limits',(_,input={})=>limitsFor(settingsStore.withDiscoveredLimits({provider:String(input.provider||''),baseUrl:String(input.baseUrl||''),model:String(input.model||''),apiKey:String(input.apiKey||'')||settingsStore.getModelApiKey(String(input.profileId||''))})));
   ipcMain.handle('model:cancel-capacity',()=>{capacityController?.abort();return {cancelled:Boolean(capacityController)};});
   ipcMain.handle('model:test-capacity',ipcSafe(async(_,input={})=>{
     if(capacityController||aiCoordinator.status().running)throw new Error('请等待当前 AI 分析或容量测试完成。');
@@ -171,11 +171,14 @@ app.whenReady().then(async () => {
   }));
   ipcMain.handle('model:discover', ipcSafe(async (_, input = {}) => {
     const apiKey = String(input.apiKey || '') || settingsStore.getModelApiKey(String(input.profileId || ''));
-    return discoverModels({
+    const configuration={
       provider: String(input.provider || 'openai-compatible'),
       baseUrl: String(input.baseUrl || ''),
       apiKey,
-    });
+    };
+    const result=await discoverModels(configuration);
+    settingsStore.recordModelCatalog(configuration,result);
+    return {...result,settings:settingsStore.publicValue()};
   }));
   ipcMain.handle('model:pricing',()=>({text:officialPrice(settingsStore.data.modelProfiles.find(p=>p.id===settingsStore.data.activeModelProfileId)),vision:officialPrice(settingsStore.data.mediaProfiles.vision),speech:officialPrice(settingsStore.data.mediaProfiles.speech)}));
   ipcMain.handle('model:discover-media',ipcSafe(async(_,kind)=>{
@@ -250,9 +253,13 @@ app.whenReady().then(async () => {
     };
     activeSourceOperation = { sourceId: source.id, accountId: source.account_id, controller, progress, cancellable: source.requires_decryption };
     try {
+      let qqExecutable = '';
       if (source.requires_decryption && input.confirmed && !databaseKey) {
+        // Capture the running installation before stopQQ removes this reliable source.
+        qqExecutable = await findQQExecutable();
         await stopQQ({ onProgress: progress, signal: controller.signal });
         databaseKey = await extractNtqqDatabaseKey({
+          qqExecutable,
           appPath: app.getAppPath(),
           resourcesPath: process.resourcesPath,
           portableDir: process.env.PORTABLE_EXECUTABLE_DIR,
@@ -267,6 +274,7 @@ app.whenReady().then(async () => {
       if (source.requires_decryption && input.confirmed) {
         await prepareQQDatabase({
           sourcePath: source.path,
+          qqExecutable,
           signal: controller.signal,
           onProgress: progress,
           syncOnline: input.syncOnline === true,

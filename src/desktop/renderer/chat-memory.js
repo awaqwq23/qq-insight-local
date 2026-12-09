@@ -27,10 +27,28 @@ function renderChatContext(){
   ['保存表情',`从${target}中找几个可爱的表情包，实际查看图片后保存文件。没有本地图片或识图配置时如实说明。`]];
  if(conversation?.kind==='group'){
   presets[2]=['范围内全体成员画像','短记录直接原文，长记录优先已有压缩上下文、按需补充未覆盖部分。分析本群最近1000条消息内所有实际发言者（包括我自己），按成员分批保存阶段画像。重点写语气和措辞、从近期话题推测兴趣（如游戏）、暂定性格倾向及习惯。已有多少先写多少，未知维度标待补充，保留原始依据与推测的区别，供后续继续完善，并更新本群Agent背景。'];
-  presets.splice(3,0,['单成员画像（省费用）','@pick-member']);
+  presets.splice(3,2,
+   ['单成员画像（省费用）','@pick-member'],
+   ['单成员性格与风格','根据本群中指定成员的原始发言，结合具体例子归纳用词、语气和交流习惯，再说明有迹象支持的性格倾向。把观察与推测分开；未指定成员时先问我想分析谁。'],
+   ['保存可爱表情包','在本群中查找可爱的表情包，逐张查看本机可读图片，去重后保存为文件。跳过缺失图片并继续查找，说明实际保存数量。']
+  );
+  presets.unshift(
+   ['这三天重点与趣事','整理本群最近三天的重要消息和值得回看的生活、娱乐话题，包括趣事与群梗。消息多时按话题归纳，消息少时直接简短概括。'],
+   ['群氛围与群评价','根据本群近期的具体互动，概括群氛围、常聊话题和交流习惯。给出有代表性的例子，区分实际发言与评价。'],
+   ['近期工作/作业待办','整理本群最近一周的工作或作业待办，列出要求、截止时间和提交方式，标明未确认的信息。'],
+   ['收集全群姓名学号','汇总本群可读取的群成员名片中的姓名和学号，标出缺失、重复和冲突，说明实际覆盖范围。']
+  );
+ }else if(conversation?.kind==='c2c'){
+  presets[0]=['今日聊天与待办','总结今天本私聊的主要话题，列出约定、待跟进事项和已明确的时间，说明实际覆盖范围。'];
+  presets[3]=['对方性格与说话方式','根据本私聊中对方的发言和互动，结合具体例子说明其常用措辞、语气和回应方式，并区分可观察的表达习惯与可能的性格倾向。'];
+  presets.splice(1,0,
+   ['分析对方情绪与态度','根据本私聊近期的措辞、回应和主动交流情况，分析对方可能的情绪与态度。引用代表性发言，区分观察和推测。'],
+   ['关系推进与聊天建议','根据本私聊近期的互动、邀约和回应，给出尊重双方边界的下一步沟通建议，提供一句自然的开场示例。'],
+   ['检查未回复与重要事项','结合前后消息核对本私聊最近三天我尚未回复的提问、邀约和待跟进事项，同时列出重要安排与截止时间。']
+  );
  }
  $('#chat-preset-options').innerHTML=presets.map(([name,text])=>`<button type="button" data-chat-preset="${escapeHtml(text)}">${escapeHtml(name)}</button>`).join('');
- $('#chat-preset-options').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{if($('#workspace-agent-question').disabled)return;$('#chat-presets').open=false;if(button.dataset.chatPreset==='@pick-member'){openChatMemory('people');return;}$('#workspace-agent-question').value=button.dataset.chatPreset;$('#workspace-agent-question').focus();}));
+ $('#chat-preset-options').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{if($('#workspace-agent-question').disabled)return;$('#chat-presets').open=false;if(button.dataset.chatPreset==='@pick-member'){openChatMemory('people');return;}$('#workspace-agent-question').value=button.dataset.chatPreset;saveWorkspaceDraft();$('#workspace-agent-question').focus();}));
  if(cid)$('#workspace-agent-suggestions').hidden=true;
 }
 
@@ -46,8 +64,8 @@ async function refreshChatCoverage(){
 }
 
 function renderChatAttachments(){
- $('#workspace-chat-attachments').innerHTML=workspaceUI.attachments.map((file,index)=>`<span>${escapeHtml(file.filename)}<button class="text-button" type="button" data-remove-attachment="${index}" aria-label="移除附件 ${escapeHtml(file.filename)}" ${workspaceUI.busy?'disabled':''}>×</button></span>`).join('');
- $('#workspace-chat-attachments').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{workspaceUI.attachments.splice(Number(button.dataset.removeAttachment),1);renderChatAttachments();}));
+ $('#workspace-chat-attachments').innerHTML=workspaceUI.attachments.map((file,index)=>`<span>${escapeHtml(file.filename)}<button class="text-button" type="button" data-remove-attachment="${index}" aria-label="移除附件 ${escapeHtml(file.filename)}" >×</button></span>`).join('');
+ $('#workspace-chat-attachments').querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{workspaceUI.attachments.splice(Number(button.dataset.removeAttachment),1);saveWorkspaceDraft();renderChatAttachments();}));
 }
 
 function closeChatMemory(){chatMemoryUI.request++;chatMemoryUI.parent=null;$('#chat-memory-dialog').close();}
@@ -99,7 +117,7 @@ async function loadChatMemoryTab(tab,more=false){
    $('#chat-memory-items').insertAdjacentHTML('beforeend',markup||(!more?`<div class="empty">${result.paused?'本会话记忆已暂停，可在Agent设置恢复。':'尚无此类记忆；分析后按证据逐步完善。'}</div>`:''));
    if(tab==='people'&&state.conversations.find(c=>c.id===cid)?.kind==='group'){
     const sections=[...$('#chat-memory-items').querySelectorAll('.chat-memory-person')].slice(-result.items.length);
-    result.items.forEach((person,index)=>{const id=person.qq||person.uid;if(!id||!sections[index])return;const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='分析此成员 / 继续完善';button.addEventListener('click',()=>{if(key!==workspaceScope()||account!==activeScope().account_id||workspaceUI.busy)return;closeChatMemory();$('#workspace-agent-question').value=`分析本群成员 QQ/UID：${id} 最近200条本人发言，仅取此成员以节省费用。重点写说话语气和措辞、从近期话题推测的兴趣（如游戏）、暂定性格倾向及习惯。已有内容先保存为阶段画像，未知维度标待补充，结合原有画像继续完善并保留依据。`;$('#workspace-agent-question').focus();});sections[index].append(button);});
+    result.items.forEach((person,index)=>{const id=person.qq||person.uid;if(!id||!sections[index])return;const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='分析此成员 / 继续完善';button.addEventListener('click',()=>{if(key!==workspaceScope()||account!==activeScope().account_id||workspaceUI.busy)return;closeChatMemory();$('#workspace-agent-question').value=`分析本群成员 QQ/UID：${id} 最近200条本人发言，仅取此成员以节省费用。重点写说话语气和措辞、从近期话题推测的兴趣（如游戏）、暂定性格倾向及习惯。已有内容先保存为阶段画像，未知维度标待补充，结合原有画像继续完善并保留依据。`;saveWorkspaceDraft();$('#workspace-agent-question').focus();});sections[index].append(button);});
    }
    $('#chat-memory-items').querySelectorAll('[data-memory-source]:not([data-bound])').forEach(button=>{button.dataset.bound='true';button.addEventListener('click',()=>{closeChatMemory();openMessageContext(button.dataset.memorySource);});});
    $('#chat-memory-items').querySelectorAll('[data-memory-action]:not([data-bound])').forEach(button=>{button.dataset.bound='true';button.addEventListener('click',async()=>{
@@ -138,7 +156,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  });
  $('#workspace-agent-attach').addEventListener('click',async()=>{
   if(workspaceUI.busy)return;const key=workspaceScope();
-  try{if(!workspaceUI.session)await createWorkspaceChat();if(key!==workspaceScope())return;const session=workspaceUI.session;const result=await window.qqInsight.pickWorkspaceAttachments({account_id:activeScope().account_id,session_id:session});if(key!==workspaceScope()||session!==workspaceUI.session)return;if(workspaceUI.attachments.length+result.items.length>4)throw new Error('每次最多4个附件，请先移除多余附件。');workspaceUI.attachments.push(...result.items);renderChatAttachments();}catch(error){if(key===workspaceScope())toast(errorMessage(error),'error');}
+  try{if(!workspaceUI.session)await createWorkspaceChat();if(key!==workspaceScope())return;const session=workspaceUI.session;const result=await window.qqInsight.pickWorkspaceAttachments({account_id:activeScope().account_id,session_id:session});if(key!==workspaceScope()||session!==workspaceUI.session)return;if(workspaceUI.attachments.length+result.items.length>4)throw new Error('每次最多4个附件，请先移除多余附件。');workspaceUI.attachments.push(...result.items);saveWorkspaceDraft();renderChatAttachments();}catch(error){if(key===workspaceScope())toast(errorMessage(error),'error');}
  });
  document.addEventListener('click',event=>{if(!$('#chat-presets').contains(event.target))$('#chat-presets').open=false;});
 });

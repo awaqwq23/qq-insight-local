@@ -228,6 +228,19 @@ class CoreTest(unittest.TestCase):
             messages = service.list_messages(service.list_conversations(account_id="qq-wal")["items"][0]["id"])["items"]
             self.assertEqual(messages[0]["text"], "WAL 最新消息")
 
+    def test_parses_custom_userdata_info_ini_paths(self) -> None:
+        from local_assistant.sources import QQSourceAdapter
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            custom_dir = root / "CustomQQData"
+            custom_dir.mkdir()
+            ini = root / "UserDataInfo.ini"
+            ini.write_text(f"[UserDataSet]\nUserDataSavePathType=2\nUserDataSavePath={custom_dir}\n", encoding="utf-8")
+            parsed = QQSourceAdapter._parse_userdata_info_ini(ini)
+            self.assertIn(custom_dir, parsed)
+            self.assertIn(custom_dir / "Tencent Files", parsed)
+
 
 if __name__ == "__main__":
     unittest.main()

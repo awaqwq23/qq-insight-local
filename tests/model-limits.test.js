@@ -12,15 +12,22 @@ async function main(){
  assert.equal(limitsFor(official).context_tokens,1000000);
  assert.equal(limitsFor({...official,baseUrl:'https://example.test/v1'}).basis,'fallback');
  const deepseek={model:'deepseek-flash',baseUrl:'https://api.deepseek.com/v1'};
- assert.equal(limitsFor(deepseek).output_tokens,65536);
- assert.equal(limitsFor({...deepseek,limits:{output_tokens:1000000}}).output_tokens,393216);
- assert.equal(limitsFor({...deepseek,limits:{output_tokens:131072}}).output_tokens,131072);
+ assert.equal(limitsFor(deepseek).output_tokens,16384);
+ assert.equal(limitsFor({...deepseek,limits:{output_tokens:1000000}}).output_tokens,16384);
+ assert.equal(limitsFor({...deepseek,limits:{output_tokens:131072}}).output_tokens,16384);
  assert.equal(limitsFor({...deepseek,limits:{output_tokens:4096}}).output_tokens,4096,'preserve an explicitly saved smaller value');
  assert.equal(limitsFor({baseUrl:'https://example.test',model:'unknown'}).output_tokens,8192);
- assert.equal(limitsFor({...deepseek,limits:{context_tokens:32768,output_tokens:65536}}).output_tokens,31744);
+ assert.equal(limitsFor({...deepseek,limits:{context_tokens:32768,output_tokens:65536}}).output_tokens,16384);
  assert.equal(validateLimits({output_tokens:65536}).output_tokens,65536);
  assert.throws(()=>validateLimits({output_tokens:1000001}));
  assert.equal(metadataLimits({context_length:1000000,max_output_tokens:32768}).output_limit_tokens,32768);
+ assert.deepEqual(metadataLimits({limit:{context:1000000,output:384000}}),{context_tokens:1000000,output_limit_tokens:384000,output_tokens:16384,source:'模型接口元数据',basis:'metadata'});
+ const go={baseUrl:'https://opencode.ai/zen/go/v1',model:'deepseek-v4.1-flash',limits:{context_tokens:9999999,output_tokens:999999,output_limit_tokens:1000000}};
+ assert.equal(limitsFor(go).context_tokens,1000000);
+ assert.equal(limitsFor(go).output_tokens,16384);
+ assert.equal(limitsFor({...go,limits:{output_tokens:4096}}).output_tokens,4096);
+ assert.equal(limitsFor({...go,baseUrl:'https://example.test/v1'}).basis,'fallback');
+ assert.equal(limitsFor({...go,model:'deepseek-other',limits:{}}).basis,'fallback');
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'capacity-test-'));
  try{
  const store=new SettingsStore({getPath:()=>folder},{isEncryptionAvailable:()=>true,encryptString:value=>Buffer.from(value),decryptString:value=>value.toString()});
@@ -47,6 +54,7 @@ async function main(){
  const request={system:'synthetic',user:'synthetic',max_tokens:512};
  await assert.rejects(generate({profile:official,apiKey:'synthetic',request,fetchImpl:async()=>new Response(JSON.stringify({error:{message:'maximum context length is 8192. synthetic secret'}}),{status:400})}),e=>e.code==='MODEL_CONTEXT_LIMIT'&&e.contextLimit===8192&&!e.message.includes('secret'));
  await assert.rejects(generate({profile:official,apiKey:'synthetic',request,fetchImpl:async()=>new Response(JSON.stringify({error:{message:'TPM limit: 20000. synthetic secret'}}),{status:429})}),e=>e.code==='MODEL_RATE_LIMIT'&&e.tpmLimit===20000);
+ await assert.rejects(generate({profile:official,apiKey:'synthetic',request,fetchImpl:async()=>new Response(JSON.stringify({error:{type:'invalid_request_error',code:'invalid_request_error',message:'Invalid max_tokens: must be between 1 and 393216. synthetic secret'}}),{status:400})}),e=>e.code==='MODEL_OUTPUT_LIMIT'&&e.outputLimit===393216&&e.knownNotSent===true&&!e.message.includes('secret'));
  const small={...official,limits:{tpm_tokens:1000}};await waitForTokens(small,600);
  const abort=new AbortController();const pending=waitForTokens(small,600,abort.signal);abort.abort();await assert.rejects(pending);
  console.log('Model limits passed: endpoint metadata, bounded probe, context interval, TPM separation, ledger, cancellation, stale result and redaction.');

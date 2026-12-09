@@ -1,6 +1,5 @@
 const recentAIUI={items:[],request:0,scope:'',next:0};
 const recentAIScope=()=>activeScope().platform+'/'+activeScope().account_id;
-const recentAIStatus=value=>({running:'处理中',completed:'已完成',cached:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',empty:'无匹配记录'})[value]||'已保存';
 const recentAIFeature=value=>({work:'工作概要',summary:'群聊速读',reply:'回复建议',collection:'收藏推荐',watch:'特别关注',identity:'我的角色',style:'人物风格',profile:'群与成员画像'})[value]||'AI分析';
 
 async function loadRecentAIHistory(append=false){
@@ -25,7 +24,7 @@ function renderRecentAIHistory(){
  list.innerHTML=recentAIUI.items.map((item,index)=>{
   const source=item.conversation_id?(item.conversation_kind==='c2c'?'私聊':'群聊')+' · '+item.conversation_title:'全局 AI Agent';
   const title=item.kind==='analysis'?recentAIFeature(item.feature):item.title;
-  return `<button type="button" class="recent-ai-item" data-recent-ai="${index}"><span class="recent-ai-icon" aria-hidden="true">${item.kind==='analysis'?'◇':'✦'}</span><span class="recent-ai-copy"><span class="recent-ai-source">${escapeHtml(source)}${item.kind==='analysis'?' · 旧版分析':''}</span><strong>${escapeHtml(title)}</strong><span class="recent-ai-preview">${escapeHtml(item.preview||'打开查看已保存的对话')}</span></span><span class="recent-ai-meta"><time datetime="${escapeHtml(item.updated_at)}">${escapeHtml(new Date(item.updated_at).toLocaleString('zh-CN',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time><span>${escapeHtml(recentAIStatus(item.status))} · 打开 →</span></span></button>`;
+  return `<button type="button" class="recent-ai-item" data-recent-ai="${index}"><span class="recent-ai-copy"><span class="recent-ai-source">${escapeHtml(source)}</span><strong>${escapeHtml(title)}</strong></span><time class="recent-ai-meta" datetime="${escapeHtml(item.updated_at)}">${escapeHtml(new Date(item.updated_at).toLocaleString('zh-CN',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time></button>`;
  }).join('')||'<div class="recent-ai-empty"><h2>还没有 AI 历史记录</h2><p>群聊、私聊与全局 AI 的对话会按最近更新时间出现在这里。</p></div>';
  list.querySelectorAll('[data-recent-ai]').forEach(button=>button.addEventListener('click',()=>openRecentAIHistory(recentAIUI.items[Number(button.dataset.recentAi)],button)));
 }

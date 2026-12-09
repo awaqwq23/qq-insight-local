@@ -8,16 +8,16 @@ function createOutputSettings({store,rpc}){
   validateLimits({output_tokens:output});
   if(!profile?.model)return;
   const limits=limitsFor(profile),maximum=Math.min(limits.output_limit_tokens,limits.context_tokens-1024);
-  if(output>maximum)throw new Error(`输出额度超过当前模型/上下文允许的 ${maximum.toLocaleString('zh-CN')} Token，请降低输出或核对模型容量。`);
+  if(output>maximum)throw new Error(`输出额度 ${output.toLocaleString('zh-CN')} 超过当前模型/上下文允许的 ${maximum.toLocaleString('zh-CN')} Token：上下文为 ${limits.context_tokens.toLocaleString('zh-CN')}，还需为输入内容和 1024 Token 安全余量留出空间。${limits.basis==='fallback'?'当前上下文是未知模型的保守默认值，可在“模型接口 → 高级设置 → 最大上下文 Token”填写该模型的真实上限后再提高输出。':'请降低单段输出，或核对模型的真实上下文上限。'}`);
  }
  async function save(input,budgetSettings){
   const profile=input?.modelProfile;
   const current=store.data.modelProfiles.find(p=>p.id===store.data.activeModelProfileId);
   const existing=profile&&store.data.modelProfiles.find(p=>p.id===profile.id);
-  const target=profile?{...existing,...profile,limits:{...existing?.limits,...profile.limits}}:current;
+  const target=profile?(store.modelProfileForSave?store.modelProfileForSave(profile):{...existing,...profile,limits:{...existing?.limits,...profile.limits}}):current;
   const output=profile?.limits?.output_tokens??budgetSettings?.output_tokens;
   if(output===undefined)return input?store.save(input):rpc('ai.budget.save',{settings:budgetSettings});
-  validate(target,output);
+  validate(store.withDiscoveredLimits?store.withDiscoveredLimits(target):target,output);
   const beforeBudget=await rpc('ai.budget.get'),changed={...(budgetSettings||{}),output_tokens:output};
   const budget=await rpc('ai.budget.save',{settings:changed});
   const before=structuredClone(store.data);

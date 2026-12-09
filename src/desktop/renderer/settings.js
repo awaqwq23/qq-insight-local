@@ -1,4 +1,82 @@
-const settingsUI={page:'models',kind:'text',textDirty:false,textVersion:0};
+const settingsUI={page:'models',kind:'text',textDirty:false,textVersion:0,providerManuallySet:false};
+
+const modelProvidersByHost = new Map([
+ ['api.deepseek.com', 'deepseek'],
+ ['api.anthropic.com', 'anthropic'],
+ ['api.minimaxi.com', 'minimax'],
+ ['api.minimax.chat', 'minimax'],
+ ['api.minimax.io', 'minimax'],
+ ['api.openai.com', 'openai'],
+]);
+
+function inferModelProvider(value){
+ try {
+  const url = new URL(value.trim());
+  if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+   return modelProvidersByHost.get(url.hostname);
+  }
+ } catch {}
+}
+
+function markTextModelEdited(){
+ settingsUI.textVersion++;
+ settingsUI.textDirty = true;
+ $('#model-edit-status').textContent = '有未保存修改';
+}
+
+function openOnboarding(){
+ const dialog = $('#onboarding-dialog');
+ if (dialog.open) return;
+ showOnboardingStep(0);
+ dialog.showModal();
+}
+
+function showOnboardingStep(index){
+ const dialog = $('#onboarding-dialog');
+ const steps = dialog.querySelectorAll('[data-onboarding-step]');
+ dialog.dataset.step = index;
+ steps.forEach((step, position) => { step.hidden = position !== index; });
+ $('#onboarding-progress').textContent = `第 ${index + 1} 步 / 共 ${steps.length} 步`;
+ $('#onboarding-prev').disabled = index === 0;
+ $('#onboarding-next').textContent = index === steps.length - 1 ? '开始使用' : '下一步';
+}
+
+function bindOnboarding(){
+ const dialog = $('#onboarding-dialog');
+ const step = () => Number(dialog.dataset.step);
+ $('#open-onboarding').addEventListener('click', openOnboarding);
+ $('#onboarding-close').addEventListener('click', () => dialog.close());
+ $('#onboarding-skip').addEventListener('click', () => dialog.close());
+ $('#onboarding-prev').addEventListener('click', () => showOnboardingStep(step() - 1));
+ $('#onboarding-next').addEventListener('click', () => {
+  if (step() + 1 === dialog.querySelectorAll('[data-onboarding-step]').length) dialog.close();
+  else showOnboardingStep(step() + 1);
+ });
+ dialog.addEventListener('close', async () => {
+  try {
+   adoptSettings(await window.qqInsight.saveSettings({ onboardingCompleted: true }));
+  } catch (error) {
+   toast(errorMessage(error), 'error');
+  }
+ });
+ dialog.querySelectorAll('[data-onboarding-target]').forEach(button => button.addEventListener('click', () => {
+  const target = button.dataset.onboardingTarget;
+  dialog.close();
+  if (target === 'workspace-agent') {
+   showView(target);
+   $('#workspace-agent-question').focus();
+   return;
+  }
+  showView('settings');
+  showSettingsPage(target);
+  if (target === 'models') {
+   showAPIKind('text');
+   $('#model-base-url').focus();
+  } else {
+   $('#import-demo-database').focus();
+  }
+ }));
+}
 
 function hideSettingKeys(){
  document.querySelectorAll('[data-toggle-key]').forEach(button=>{
@@ -52,8 +130,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   const field=document.getElementById(button.dataset.toggleKey);if(!field)return;
   const visible=field.type==='password';field.type=visible?'text':'password';button.textContent=visible?'隐藏':'显示';button.setAttribute('aria-pressed',String(visible));button.setAttribute('aria-label',(visible?'隐藏':'显示')+'新输入的 API Key');
  });
- $('#analysis-api-card').addEventListener('input',()=>{settingsUI.textVersion++;settingsUI.textDirty=true;$('#model-edit-status').textContent='有未保存修改';});
- $('#analysis-api-card').addEventListener('change',()=>{settingsUI.textVersion++;settingsUI.textDirty=true;$('#model-edit-status').textContent='有未保存修改';});
+ $('#analysis-api-card').addEventListener('input',markTextModelEdited);
+ $('#analysis-api-card').addEventListener('change',markTextModelEdited);
+ bindOnboarding();
  $('#model-search').addEventListener('input',()=>{state.modelCatalog.page=0;renderModelCatalog();});
  showSettingsPage('models');showAPIKind('text');
 });

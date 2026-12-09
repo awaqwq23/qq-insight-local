@@ -1,13 +1,34 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),readline=require('node:readline');
 const {createWorkspaceAgent,registerWorkspaceAgent}=require('../src/desktop/main/workspace-agent');
-const python='C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
+const python=process.env.QQ_INSIGHT_PYTHON||'C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
 function compressionResponse(input){
- if(!input.request.system.startsWith('先整理聊天记录'))return;
+ if(!input.request.system.startsWith('只整理供后续查阅'))return;
  const p=JSON.parse(input.request.user),groups=new Map();
  for(const row of p.messages){const alias=row[5]?.group,group=p.groups?.[alias]||alias;if(!groups.has(group))groups.set(group,row[0]);}
- return {result:JSON.stringify({summary:'合成压缩上下文，保留会话与发言者来源。',items:[...groups.values()].map(ref=>({title:'合成主题',body:'提交安排和确认，细节需回查原文。',evidence_ids:[ref]})),group_memory:[...groups].map(([cid,ref])=>({conversation_id:cid,body:'合成任务安排与交流。',evaluation:'合成样本有限。',evidence_ids:[ref]}))}),usage:{input_tokens:30,output_tokens:20}};
+ return {result:JSON.stringify({summaries:[...groups.keys()].map(cid=>({conversation_id:cid,summary:'合成任务安排与交流，细节需回查原文。'}))}),usage:{input_tokens:30,output_tokens:20}};
 }
 async function main(){
+ for(const profile of [null,{id:'tiny',model:'synthetic',provider:'openai-compatible',baseUrl:'https://example.test/v1',limits:{context_tokens:1024,output_tokens:512,basis:'manual'}}]){
+  const calls=[];let modelCalls=0,rosterQuery=true;
+  const result={status:'completed',session_id:'roster-chat',answer:'已核对本地群名片。',steps:[{name:'student_cards',member_count:3,batches:1}],artifacts:[]};
+  const local=createWorkspaceAgent({settings:()=>({data:{activeAccountId:'synthetic',modelProfiles:profile?[profile]:[],activeModelProfileId:profile?.id},getModelApiKey:()=>{assert.equal(rosterQuery,false,'local roster skips key access');return '';}}),generateImpl:async()=>{modelCalls++;throw new Error('local roster must not call a model');},rpc:async(method,params)=>{
+   calls.push({method,params});
+   if(method==='workspace.begin')return {run_id:'roster-run',session_id:'roster-chat',student_card_query:rosterQuery};
+   if(method==='workspace.student_cards')return result;
+   if(method==='workspace.finish')return {};
+   throw new Error('Unexpected RPC '+method);
+  }});
+  assert.equal(await local.run({account_id:'synthetic',session_id:'roster-chat',question:'查看本地群名片名单'}),result);
+  assert.equal(modelCalls,0);
+  assert.deepEqual(calls.map(call=>call.method),['workspace.begin','workspace.student_cards']);
+  assert.deepEqual(calls[1].params,{run_id:'roster-run',account_id:'synthetic'});
+  await assert.rejects(local.run({account_id:'foreign',question:'查看本地群名片名单'}),/当前账号/);
+  assert.equal(calls.length,2,'account validation runs before local RPCs');
+  rosterQuery=false;
+  await assert.rejects(local.run({account_id:'synthetic',question:'普通问答'}),/保存可用的逻辑分析模型/);
+  assert.equal(modelCalls,0);
+  assert.equal(calls.at(-1).method,'workspace.finish','ordinary missing-model failures are persisted');
+ }
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-agent-'));const seeded=cp.spawnSync(python,['tests/workspace-fixture.py',dir,'--autonomy'],{encoding:'utf8',windowsHide:true});assert.equal(seeded.status,0,seeded.stderr);
  const core=cp.spawn(python,['src/core/assistant_core.py','--data-dir',dir],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let id=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message),{code:r.error.code})):p.resolve(r.result);});
@@ -52,7 +73,7 @@ async function main(){
   let qaCalls=0;
   const qaQuestion='给我提取今天我请别人提问后，私聊中对方的问题和我的回答，原封不动做成md文件';
   const qaController=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
-   assert.ok(!input.request.system.startsWith('先整理聊天记录'),'short conversations must not invoke the compression model');
+   assert.ok(!input.request.system.startsWith('只整理供后续查阅'),'short conversations must not invoke the compression model');
    qaCalls++;const p=JSON.parse(input.request.user),read=p.steps.find(s=>s.tool==='search_messages'),exported=p.steps.find(s=>s.tool==='export_messages');
    assert.equal(p.task.request,qaQuestion);assert.equal(p.source_scope.conversations,4);assert.equal(read.result.messages.length,11);
    assert.equal(read.result.short_context,true);assert.equal(read.result.summaries.length,0);
@@ -136,6 +157,37 @@ async function main(){
   assert.equal((await rpc('workspace.chat.get',{account_id:'synthetic',session_id:first.session_id})).branches.length,2);
   await dialog.run({account_id:'synthetic',question:'另起一题'});
   await assert.rejects(controller.run({account_id:'other',question:'工作'}),/当前账号/);
+  let parallelWaiters=[];
+  const parallel=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:input=>{
+   const p=JSON.parse(input.request.user);
+   return new Promise(resolve=>parallelWaiters.push(()=>resolve({result:JSON.stringify({action:'finish',answer:'并发回复：'+p.question}),usage:{input_tokens:20,output_tokens:10}})));
+  }});
+  const parallelA=(await rpc('workspace.chat.create',{account_id:'synthetic'})).id,parallelB=(await rpc('workspace.chat.create',{account_id:'synthetic'})).id;
+  const parallelARun=parallel.run({account_id:'synthetic',session_id:parallelA,question:'并发一'});
+  const parallelBRun=parallel.run({account_id:'synthetic',session_id:parallelB,question:'并发二'});
+  for(let i=0;i<150&&parallelWaiters.length<2;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(parallelWaiters.length,2,'different conversations must reach the model at the same time');
+  assert.equal(parallel.status().active_count,2);
+  for(const release of parallelWaiters.splice(0))release();
+  await Promise.all([parallelARun,parallelBRun]);
+  assert.equal(parallel.status().running,false);
+  let serialOrder=[],releaseFirst;
+  const serialGate=new Promise(resolve=>{releaseFirst=resolve;});
+  const serial=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
+   const p=JSON.parse(input.request.user);serialOrder.push(p.question);
+   if(p.question==='排队一')await serialGate;
+   return {result:JSON.stringify({action:'finish',answer:'队列回复：'+p.question}),usage:{input_tokens:20,output_tokens:10}};
+  }});
+  const serialSession=(await rpc('workspace.chat.create',{account_id:'synthetic'})).id;
+  const serialFirst=serial.run({account_id:'synthetic',session_id:serialSession,question:'排队一'});
+  for(let i=0;i<100&&!serialOrder.includes('排队一');i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(serialOrder,['排队一']);
+  const serialSecond=serial.run({account_id:'synthetic',session_id:serialSession,question:'排队二'});
+  await new Promise(resolve=>setTimeout(resolve,80));
+  assert.deepEqual(serialOrder,['排队一'],'the same conversation must wait instead of failing');
+  assert.equal(serial.status().active_count,1);assert.equal(serial.status().queued_count,1);
+  releaseFirst();await Promise.all([serialFirst,serialSecond]);
+  assert.deepEqual(serialOrder,['排队一','排队二']);
   let repairStep=0;
   const repair=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
    const compressed=compressionResponse(input);if(compressed)return compressed;
@@ -163,13 +215,26 @@ async function main(){
    return {result:JSON.stringify({action:'finish',answer:'这是合成软件说明。',evidence_ids:[]}),usage:{input_tokens:20,output_tokens:10}};
   }});
   assert.equal((await liveOutput.run({account_id:'synthetic',question:'介绍软件功能'})).status,'completed');
-  assert.deepEqual(liveOutputs,[65536,131072],'next Agent request follows the saved output, not the initial profile snapshot');
+  assert.deepEqual(liveOutputs,[16384,16384],'historical large settings never exceed the application output cap');
   profile.limits.output_tokens=131072;
   const fitsLargeOutput=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
-   assert.equal(input.request.max_tokens,131072);
+   assert.equal(input.request.max_tokens,16384);
    return {result:JSON.stringify({action:'finish',answer:'合成大输出容量检查通过。',evidence_ids:[]}),usage:{input_tokens:20,output_tokens:10}};
   }});
   assert.equal((await fitsLargeOutput.run({account_id:'synthetic',question:'说明本地软件功能'})).status,'completed','output reservation is not counted twice against the input limit');
+  const replyLimits=[];
+  const followups=createWorkspaceAgent({rpc,settings:()=>store,generateImpl:async input=>{
+   replyLimits.push(input.request.max_tokens);
+   return {result:JSON.stringify({action:'finish',answer:'合成连续回答。'}),usage:{input_tokens:20,output_tokens:12000}};
+  }});
+  const firstReply=await followups.run({account_id:'synthetic',question:'说明软件功能'});
+  const secondReply=await followups.run({account_id:'synthetic',session_id:firstReply.session_id,question:'继续说明这个软件'});
+  assert.equal(secondReply.session_id,firstReply.session_id);
+  assert.notEqual(secondReply.run_id,firstReply.run_id);
+  assert.deepEqual(replyLimits,[16384,16384],'two replies in one dialogue each get a fresh allowance even after reporting 12000 output tokens');
+  const firstUsage=await rpc('ai.usage.list',{job_id:firstReply.run_id,account_id:'synthetic'});
+  const secondUsage=await rpc('ai.usage.list',{job_id:secondReply.run_id,account_id:'synthetic'});
+  assert.equal([...firstUsage.items,...secondUsage.items].reduce((sum,call)=>sum+call.output_tokens,0),24000,'a dialogue can legitimately exceed 16384 cumulative output tokens');
   console.log('Workspace agent passed: real core tools for Markdown, ordered XLSX, group+private style, group memory, event summary, pixel inspection/favorite, account boundary, ledger, errors and cancellation; synthetic model only.');
  }finally{core.stdin.end();await new Promise(resolve=>core.on('exit',resolve));assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir())+path.sep));fs.rmSync(dir,{recursive:true,force:true});}
 }

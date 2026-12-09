@@ -1,4 +1,62 @@
-# 当前0.18.2-rel验收
+# QQ Insight 版本验收记录
+
+## 0.18.15-rel · 聊天记录问答
+
+本版本已完成以下验证并通过：13 项界面验证、18 组桌面验证、238 项核心测试及 4 项打包核心 smoke 测试。另通过真实接口分析合成案例，成功识别出更正后的截止时间「9 月 25 日 12:00」与另一门课的「12 月 11 日 18:00」。以上仅代表已执行用例的结果。
+
+课群检索支持按群名称、分类及作业通知定位候选线索；涉及作业截止时间更正等关键信息时，仍需回到本地原文核对。在课程应用延伸要求方面，需至少 4 人真人独立试用，当前进度为 0/4，尚缺真实同学的使用反馈。
+
+在真实私聊的感情问题测试中，读取75条消息后模型仍未给出完整回答，现版本已支持显示已读条数并保留失败状态。
+
+## 0.18.13-rel 本地试用验证（2026-12-05）
+
+合成核心 214 项通过，排除默认目录发现。桌面安全子集 13 个文件、导航行为测试（node tests/renderer-navigation.test.js）、workspace 和 transfer 两个界面测试通过。后台桌面实测单群 8 条合成消息，核对无来源入口、重复导入、备份逐条对照、搜索上下文返回和重启收藏。
+
+通过本机临时转发接入 OpenDesign。合成群中 deepseek-v4.1-flash 首问正确，原话追问出现无效 JSON。gpt-6-luna 五轮中截止、更正、角色适配和缺失信息正确，模糊指代未完成澄清。独立匿名片段实验中第一问正确，第二问首次失败，再测误指较早记录。未做在线 QQ、第二台电脑或四名真人验收，未公开发布。
+
+## 动态模型容量限制（2026-11-05）
+
+模型列表读取结果只由主进程提取、数值校验和持久化；使用服务商、规范化接口地址、密钥摘要匹配目录，再按确切模型取容量。保存模型配置时不接受renderer提交的apiLimits/密钥密文字段，校验与写入共用modelProfileForSave规范化路径。切换模型、地址、密钥或重启时重新匹配；重读成功刷新，缺失信息不冒充已知。模型描述与原调度器取得有效上下文/输出额度，人工较小值保留，较大值受限。模型页和预算页设置动态max，主进程保存前独立拦截超限且不修改预算。
+
+回归：210项合成核心通过；15组桌面通过；13组Electron界面/主进程通过（build/qa/0.18.5-ui.json），修复审查发现的规范化问题后另跑容量界面与main-smoke通过；4项编译核心stdio通过。新增用例覆盖本地HTTP模型列表提取嵌套容量和仅输出上限、持久化重启、手填大值不能覆盖、较小值保留、地址/模型/密钥隔离、无元数据、两处输出保存拦截、空格模型名和伪造密文不能绕过、界面动态max和密钥变更失效。模型名空格绕过用例先观察到失败（Missing expected rejection），修复后通过。代码独立只读审查通过。
+
+限制：模型列表不一定提供容量，只处理当前支持的数值字段；未知上限沿用保守建议/已有官方快照并明确标示，不能保证所有API或上游路由都不会拒绝请求。本次未调用收费生成、未重跑真实QQ画像，也未改用户记录或账本。接口约束为上次成功读取值，需要重新点击读取模型才能刷新。
+
+# 历史0.18.4-rel验收
+
+## OpenCode Go输出额度与JSON模式（2026-11-04）
+
+使用当前已保存OpenCode密钥，仅发送合成聊天，不修改实际软件的设置、历史、记忆、账本或QQ源库。短连通请求有时能接受999999，不能代替应用完整协议验证；独立合成workspace在首个工具决策请求复现HTTP400，服务端要求max_tokens介于1与393216。GET https://opencode.ai/zen/go/v1/models的确切deepseek-v4.1-flash元数据为limit.context=1000000、limit.output=384000（2026-11-04核验）。按更保守元数据上限约束旧手填大值，保留小值，不改其他域名或未知别名。
+
+修复限额后，同一真实合成流程进一步发现非JSON回答。对该确切OpenCode模型的json_mode请求显式设置response_format=json_object后，完整人物风格流程5次实际调用完成，程序来源校验通过。另一次4次调用任务也完成，但测试脚本只查父任务账本，漏算独立画像子任务导致账本条数断言失败；脚本已改为查询独立合成账号的全部用量，不更改产品记账。最终显式复测通过：5次实际调用，26583输入Token、4766输出Token，5条测试账本全部settled；任务completed且有已读消息来源，逐次请求384000上限与JSON解析断言通过。显式复测入口为electron tests/live-opencode.test.js --run；聚合回执在build/qa/opencode-compatible.json，合成数据和测试账本保留于build/live/opencode-diagnostic-*，均忽略提交。
+
+回归：npm run test:core，210项通过；npm run test:desktop，15组通过；13组Electron界面/主进程通过（build/qa/0.18.4-ui.json）；4项编译核心stdio测试通过（包括失败历史删除保留账本）。网关测试先断言缺失JSON模式而失败，再修复通过；模型限额测试先因不识别嵌套元数据失败，再修复通过，覆盖超大旧配置收敛、较小值保留、其他域名与别名隔离、拒绝错误数字上限与正文脱敏。
+
+核心重新编译，npm run dist使用本机Electron37.10.3成功打包至build/release-0.18.4；包内main/preload/core集成通过。node scripts/verify_release.cjs build/release-0.18.4核对全部桌面源码、核心、许可原文逐字节一致。便携程序QQ-Insight-0.18.4-rel-portable.exe，97218473字节，SHA256 e3a9cfeba30c4849b2003ba914e8d5bca51e3fe8fe1c6acb6f2a9ca34be50e71。本地release由受限prune脚本保留0.18.4与0.18.3及各自校验。未上传GitHub；原0.18.3运行实例未重启，需关闭旧程序再使用新程序。
+
+限制：实际人物语气/性格的语义效果未验收，原用户失败记录未自动重跑或删除；合成真实API任务通过不等于原群人物任务已完成。接口上限为当日快照，后续服务商变更需重新核验。
+
+# 历史0.18.3-rel验收
+
+## 0.18.3-rel 设置中心输入与网关HTTP 400（2026-10-31）
+
+设置输入问题先复现再修复：真实主进程加独立临时用户目录，用真实按键事件在“设置→模型接口”新增配置并输入名称、地址、模型，再保存。修复前`state.settings`在输入过程中被`source:discover`返回的快照整体替换，新建配置从列表消失而`editingModelProfileId`仍指向它，`currentModelProfile()`回退到列表第一个配置，保存结果写进`openai-default`（名称、地址、模型被覆盖），界面同时误报“当前输入还有未保存修改”。修复后同一流程新增配置保留独立id，默认配置未被修改，状态为“已保存并用于分析，输出额度已同步”。
+
+渲染层回归（`tests/renderer-settings.test.js`）新增：后台快照合并后草稿仍在、字段内容未丢、保存写回正在编辑的id、保存模型名正确、默认配置名称未变、状态文案正确、编辑目标仍在列表中。把`adoptSettings`临时改回整体赋值时该用例在第一条断言失败，确认用例能捕获原缺陷。
+
+网关问题按 OpenCode Go 的公开行为修复并用合成fetch验证（`tests/model-gateway.test.js`）：请求携带`x-opencode-session`（优先job id，缺失时按地址与模型派生稳定值）；`ModelProtocolUnsupported`时从`/chat/completions`自动切到`/responses`并返回结果，且后续同配置复用该协议；`max_tokens`不被支持时改用`max_completion_tokens`重发；`MissingSessionID`、`model_not_found`分类为明确错误码；服务端自由文本（含合成的敏感串）不出现在错误信息里。
+
+命令与结果：`npm run test:desktop`全部通过（含扩充后的Model gateway）；`electron tests/renderer-settings.test.js`、`renderer-budget`、`renderer-capacity`、`renderer-media`、`renderer-overlays`、`renderer-history`、`renderer-workspace`、`renderer-transfer`、`renderer-recent-ai`通过；`electron tests/main-smoke.test.js`实际主进程/预加载/核心集成通过。`renderer-ai`测试本身通过，退出时仍出现与本机Electron 37相同的原生teardown崩溃（未修改版本复现同样现象，非本次引入）。本次没有调用收费API，也没有用真实OpenCode密钥或真实QQ记录验收；真实网关的协议与配额表现仍需用户用自己的密钥确认。
+
+发版打包与校验（2026-10-31）：版本号同步`package.json`、`package-lock.json`、核心`service.py`的health、界面页脚、`licenses/manifest.json`、`licenses/dependency-inventory.json`及`AGENTS.md`；核心用PyInstaller 6.22.3重新编译，packaged-core/roster/compression/people四项冒烟确认health版本与`package.json`一致。electron-builder在本机代理环境下停滞于Electron下载缓存校验阶段（清除代理仍复现），改用本机`node_modules/electron/dist`（37.10.3）作为electronDist后1分53秒完成构建，predist重新生成`build/legal`。
+
+`scripts/verify_release.cjs`增加可选输出目录参数（默认仍为`release`），对`build/release-0.18.3`核对：asar内全部桌面文件与源逐字节一致、包内核心与`build/core`一致、许可原文与`build/legal`一致、Electron声明哈希一致。`QQ_TEST_PACKAGED=1`的main-smoke在包内main/preload/core上通过。发版重跑：210项核心、15组桌面、13组界面/主进程（`renderer-ai`断言通过后仍有既有Electron退出崩溃）、4项编译核心及包内集成通过。
+
+便携包`QQ-Insight-0.18.3-rel-portable.exe`（97,054,544字节）SHA256：`e386e934af8e300cd32a3179db7b7c6ae76530ff64a07d0175d5124169313fb5`。`release`保留0.18.3与0.18.2及各自校验，0.18.1移入`build/archive`不随仓库提交。
+
+限制：本机`release/win-unpacked`仍是0.18.2旧目录，其`resources/app.asar`被外部进程独占（移动、删除、覆盖均被拒绝），未能替换为新包。该目录是本地构建中间产物，不在便携包内，也不影响上述校验；句柄释放或重启后应删除该目录，再按默认路径重跑`node scripts/verify_release.cjs`。本次无收费API调用，未用真实OpenCode密钥。
+
+12月7日，0.18.15-rel版本以虚构数据对接真实模型接口验证：个性化群职责、更正截止并锁定记忆、指代不清先澄清再按明确目标分析、成员风格有据描述均已获得答复；导出文件已打开逐条核对3条消息，内容和顺序一致。
 
 ## 0.18.2-rel MIT与第三方许可补充（2026-10-27）
 
@@ -427,3 +485,120 @@ Excel场景通过SQL直接导出5条发言，因此没有向模型提供原消�
 日志在build/people-*.log；聚合结果build/qa/live-minimax-3000-final.json。编译后核心与resources/core一致，asar中30个桌面源文件逐字节一致，版本0.12.0-rel。便携版SHA256：1b32798dd8a25242a50b0c30d274ac70c03f8c867bb97fd8f3dbfe17457f1f57。本地.env.local被.gitignore排除，非忽略文件及大作业目录扫描无该密钥；便携包只包含桌面源码、package.json和构建核心。
 
 最终隐私核验：187个源码/脚本/课程文本未包含本地env密钥或本次抽样账号/会话标识；旧test_core夹具两处真实账号改为合成账号，8项专项通过。asar排除env与私人数据库，临时加密登录状态已清理，git diff --check通过。证据build/private-final-privacy.log、build/private-fixture-privacy-tests.log。
+
+0.18.5打包完成：npm run dist成功，包内main/preload/core集成通过，verify_release核对桌面文件、核心与离线许可逐字节一致。便携包QQ-Insight-0.18.5-rel-portable.exe，97219785字节，SHA256 3bbea92056c020b27d1d5324efd3f7b22e92df79aa990bc53fbb7b106b6e14ff。release仅保留0.18.5与0.18.4及校验文件；未上传远端。公开OpenCode模型元数据GET核对成功（1000000上下文/384000输出），没有模型生成调用。
+
+## 完整解压分发包（2026-11-09）
+
+用户要求直接解压并避免缺少解密系统。本次仅制作 0.18.5 完整 ZIP，不修改应用代码、版本或原便携构建流程。原包已含 SQLCipher，缺少的是未随单文件包提供的外部自动取钥脚本。
+
+- 交付：`release/QQ-Insight-0.18.5-rel-complete-win-x64.zip`，151375027 字节（约 144.36 MiB），101 个文件；SHA256 `a8c04f34b6c80f22b4b746afc4bcb037f053bce8373ae9ea89e5aec6fb91fd9f`，旁附 `.zip.sha256`，包内含文件级校验清单及使用说明。
+- 复用 `build/release-0.18.5/win-unpacked`；`node scripts/verify_release.cjs build/release-0.18.5` 重新确认桌面源码、核心、离线许可与既有 0.18.5 一致。仅从该应用目录及助手三文件白名单取材，不包含本机数据目录、用户配置、真实数据库、密钥或 API Key。
+- 助手在应用旁 `tools/qq-win-db-key-master` 独立提供未修改的 `scripts/windows/ntqq/windows_ntqq_get_key.ps1`、`README.md` 与 `LICENSE`。三者与 QQBackup 上游 master 逐字节核对相同；SHA256 分别为 `99306030f51a2264c0effda6d395a969ec1b00cfe1bf262286769fec0a78474a`、`4e9aedf6716c303fa98b0e614f94f947a432a066ecee91d45d2e5d66a072b83c`、`c73d0d97f0c8056b9cdda669ba73c40dd54f8e6ce9f9a15b1ebd05ad3b2f47f7`。来源为 `https://github.com/QQBackup/qq-win-db-key`；自定义非商用许可独立保留，不以 MIT 覆盖。包内说明解释原应用许可材料中“不提供外部助手”与此完整 ZIP 单独附带组件的区别。
+- ZIP 完整性检查、全部文件哈希和重新解压后的文件校验通过。把包内 key-extractor 模块提取到独立测试目录，清除助手环境变量后，按实际 app/resources/executable 路径只找到本 ZIP 内的脚本，未回退到开发目录。Windows PowerShell 按助手自身 UTF-8 读取方式解析脚本，并编译内嵌 C# 成功；没有执行 QQ 调试或获取密钥。
+- 从 `build/test-temp/complete-distribution-20261109` 中重新解压的实际 `QQ Insight.exe` 启动，使用独立 `--user-data-dir`，清除 Python/助手定位变量并从独立工作目录运行。实际界面加载、设置读取、核心版本 `0.18.5-rel` 和 `capabilities.sqlcipher=true` 均通过；测试启动的进程树已关闭。包内 main/preload/core 的既有集成测试亦通过。
+- 本次重跑 210 项核心、15 组桌面、12 组界面及 4 项编译核心测试全部通过；另有包内主进程集成通过。核心错误密钥用例会输出预期 HMAC 失败信息，最终结果为 OK。
+
+本次未运行 `npm run dist`（既有应用逐字节复用），未重新编译核心，未调用收费模型、读取真实聊天或验收真实 QQ 取钥；未上传 GitHub、未向他人发送。接收方仍须使用 Windows x64、安装兼容 QQ 并登录自己的账号，QQ 更新或系统限制仍可能影响自动取钥。完整 ZIP 是本次本地交付，现有 postdist 只清理便携 EXE，后续更新须显式重制并核验此 ZIP。
+
+## 0.18.6 完整包取钥启动修复（2026-11-09）
+
+用户反馈 0.18.5 完整 ZIP 在新设备提示未取得数据库密钥，并确认没有弹出 QQ 窗口；用户称 QQ 为最新版，未提供 Windows 版本及助手底层错误。本次可确认存在跨系统编码缺陷，但不能断言它就是该设备唯一失败原因。
+
+- 复现：用 Windows PowerShell 5.1 将未修改上游脚本分别按 Windows-1252、936、UTF-8 解码并解析，错误数依次为 6、0、0。1252 下包括 UnexpectedToken、TerminatorExpectedAtEndOfString、MissingEndCurlyBrace。原命令直接执行无 BOM 脚本，可能在脚本自身 UTF-8 重载前就解析失败；[Microsoft 编码说明](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1)说明此默认 ANSI 行为。
+- 修复：应用启动命令先按 UTF-8 ReadAllText，再创建脚本块执行；明确输出 UTF-8，stdout/stderr 使用持续解码以保留跨块中文字符。上游脚本、README 和 LICENSE 保持原样。进程非零退出拒绝成功；取消和两分钟超时仍终止本次进程树。
+- 失败诊断：安装定位、版本组件、架构/特征不兼容、权限、策略/组件运行受阻及脚本解析失败分别映射固定提示。真实路径、账号、密钥和助手原始错误不进入提示或日志。不自动提升权限、不修改系统策略。
+- 回归：先加入失败分类测试，观察旧实现返回 KEY_EXTRACTION_FAILED 而非目标分类；修复后通过。真实 PowerShell 子进程覆盖无 BOM 中文脚本成功返回合成密钥、六类失败及隐私字段排除、密钥已输出但非零退出、预先取消、运行中取消和超时。包内模块提取到独立目录后重跑同一测试全部通过。
+- 本机仅静态检查上游实际脚本，使用 `-NoDebugForKey`；安装定位、PE 分析和函数定位成功，无解析错误，没有启动或调试 QQ，也没有获取真实密钥。该检查不能证明新设备兼容。
+- 210 项核心、15 组桌面、12 组界面、4 项编译核心烟雾测试及包内 main/preload/core 集成通过。核心错误密钥用例输出预期 HMAC 错误，最终 unittest 为 OK。版本同步 package/锁文件、核心 health、页脚、AGENTS 和许可清单。
+- 核心重新编译；首次默认运行时下载停滞后停止本次构建，改用本地已安装且许可哈希一致的 Electron 37.10.3 运行时，`npm run dist -- --config.directories.output=build/release-0.18.6 --config.electronDist=node_modules/electron/dist` 成功。`verify_release` 核对桌面文件、核心和许可逐字节一致；本地便携包按原规则只保留 0.18.6 与 0.18.5。新 ZIP 使用独立版本文件名，没有覆盖旧 ZIP。
+
+新交付：`release/QQ-Insight-0.18.6-rel-complete-win-x64.zip`，151375605 字节，101 文件；SHA256 `99e79c55248391dc5f7fe476b18efdedab122b4160fd41643c792a871faf62cb`，旁附 `.zip.sha256`。重新解压到 `build/test-temp/complete-distribution-0186-20261109`，文件校验、仅包内助手定位、实际解压 EXE 的界面/设置读取、核心版本 0.18.6-rel 及 SQLCipher 可用均通过，测试进程已关闭。便携 EXE SHA256 `21f36da9a0fea5b72207d14ec87a6d205c7f5f932c7c8cf206b8e64d01d99a9f`。
+
+本次没有收费模型调用、真实 QQ 取钥或接收方设备复测，未上传远端或向他人发送。该设备仍须用新版重试；若继续失败，应依据新版完整提示继续定位，不能把程序启动、静态分析或合成密钥成功当作真实取钥成功。
+
+## 0.18.7 QQ安装信息定位修复（2026-11-09）
+
+用户补充明确错误为“取钥助手未找到QQ安装信息”。核对上游 Get-InstalledQQInfo，仅检查两处机器级卸载登记；原主进程先关闭QQ，随后助手无法再利用正在运行的QQ定位安装。缺少这两处登记的设备会在QQ启动前直接失败，提示与用户反馈一致。
+
+- 修复顺序：main在stopQQ前调用既有findQQExecutable，保留实际QQ.exe；qq-session查询进程路径时显式输出UTF-8。key-extractor仅通过子进程环境变量QQ_INSIGHT_QQ_EXE传递此路径，未新增IPC、模型路径参数或系统登记写入。
+- 助手扩展：scripts/prepare-key-helper.cjs核对原脚本、README和LICENSE的固定SHA256，生成build/key-helper下的完整修改源码。只在Get-InstalledQQInfo增加运行路径分支，验证QQ.exe文件名及存在性；依次采用同目录组件、config.json中当前版本、唯一有效版本。版本名越界、多版本歧义、当前组件缺失均拒绝，不回退猜用旧组件。无路径提示时保留原登记查询。原工具目录未改写。
+- 许可：完整ZIP独立附带修改脚本、原始README/LICENSE和MODIFICATIONS.txt，明确原作者、来源、修改方、修改日期与范围。助手仍受原非商用许可约束，不进入单文件便携EXE或源码仓库。生成脚本SHA256 `aad7ac46d2c8e1080c0d7a418110261b7c3575b6f1fefe788472081721b84542`，修改声明SHA256 `5aedd110671798281bd4f87c15d8d9652d75cf9a09f053aa4d1d6664a8d19bd8`。
+- 回归先失败：将合成QQ.exe路径交给原Get-InstalledQQInfo，仍使用登记中的其他安装，独立安装匹配断言失败；旧key-extractor也无法把实际路径传给合成助手。修复后两项通过。
+- 安装专项以真实Windows PowerShell执行修改后的函数，使用临时合成文件，覆盖中文/空格、直接组件、config当前版本（同时有旧版本）、唯一版本、多版本歧义、非法版本名、当前版本缺组件。不执行合成QQ.exe，不启动、调试或关闭真实QQ。测试规范化Windows短/长路径后核对同一文件位置。
+- 210项核心、15组桌面、12组界面、4项编译核心及包内main/preload/core集成通过；新增`npm run test:key-helper-install`通过。界面回归曾出现一条GPU状态诊断，但断言和进程退出均通过。无收费模型调用。
+- 核心重编，使用本地Electron运行时的npm dist成功。verify_release核对源码、core和许可逐字节一致；便携包按既有清理规则仅保留0.18.7与0.18.6及SHA256。便携EXE SHA256 `5bd4392ab9c5d5ca3e63ee87147f818725630f22d627d027ff33a34a31f21e09`。
+
+完整交付：`release/QQ-Insight-0.18.7-rel-complete-win-x64.zip`，151378550字节，102文件；SHA256 `9e6552fa1dbacdc19ea324c200ef368ed95aaa4627855cc6ec237346996ab64f`，附`.zip.sha256`及包内文件清单。重新解压后每个文件哈希一致，包内key-extractor重新跑真实PowerShell子进程回归通过，包内修改助手的安装专项通过；实际解压QQ Insight.exe的界面、设置、core版本0.18.7-rel、SQLCipher可用均通过，测试进程已关闭。
+
+使用方法：先打开并登录QQ，保持其运行，然后在新完整包中点击获取记录；程序会先取得路径再按确认流程关闭QQ取钥。没有在用户新设备复测真实取钥，没有上传或向他人发送，不能将合成安装识别通过等同于该设备已成功导入。
+
+## 0.18.8 简短问答与来源总结（2026-11-09）
+
+用户要求普通问答只返回所需结果，后续查阅只保留总结，不每次同时生成话题条目、人物观察、群记忆和来源编号。用户随后澄清：最高约16K，实际通常控制3000–10000，而非将硬上限改成10000。
+
+- 实现单次硬上限16384、默认10000；完整分析提示词目标3000–10000，短问题不设最低字数、不凑字；中间总结最多3000。核心规划/预占、桌面Agent、三类网关请求均遵守硬限，较小额度继续生效。接口报告超过16384输出Token时保留真实用量并拒绝保存结果。旧较大配置可兼容读取，接口能力上限与本程序硬限分别显示。
+- 普通结束对象只需action/answer。核心在来源编号省略时从本轮已读取范围绑定并重新核验全部冻结哈希；显式错误编号、跨账号/会话来源仍拒绝，不将范围绑定当作逐句事实核验。明确画像、原话导出、记忆更新保留各自规则。
+- 中间模型只返回按会话的summaries；新归一化器供持久缓存与长消息临时片段共用，支持单来源summary简写及旧items格式。会话别名恢复，缓存按来源会话分开；省略来源的原文保留，片段不建立完整覆盖，暂停及来源哈希变化保护不变。人物临时称呼在新summaries字段中也恢复。提示词版本升group-ai-16，旧任务结果不会作为新规范的成功结果直接复用；旧历史、费用与有效来源总结保留。
+- 先加入测试观察失败：旧模型额度65536不符合新限制，旧核心拒绝仅summary或summaries的结果。最终专项覆盖默认10000/最高16384、三种协议实际请求参数、中间3000及仅总结格式、接口用量超限拒收、普通answer-only完成、跨群隔离/别名/越界拒绝和长消息片段不误标覆盖。
+- 214项核心、15组桌面及新增简短输出专项通过，13组界面/主进程测试通过。两处界面测试先因旧“实际最多65536”文字断言失败，按新硬限/篇幅指引更新后通过。提示词缓存版本最终升级后另跑13项原AI缓存/功能回归通过。
+- 最终核心重新编译，4项编译核心烟雾测试通过；实际包内main/preload/core集成通过。另以包内真实核心和合成数据库验证简短总结保存、无额外字段的最终回答，以及旧65536预算在实际请求被限制为16384。此测试不调用模型。
+- npm dist使用本地Electron运行时构建成功；verify_release逐字节核对当前桌面文件、core及离线许可。便携程序SHA256 `419221e02a3d5d59ba5a76bd441bf997d9d78606c1abb93a39c3c46a07fc2b8a`；按原保留规则仅存0.18.8与0.18.7便携版及校验。
+
+最终交付为 `release/QQ-Insight-0.18.8-rel-complete-win-x64-final.zip`，151379590字节，102文件，SHA256 `e22d792e262f3c42486f38fa2b9eea2486a76b319392326925f43709cab97cfd`，另附`.zip.sha256`。初次0.18.8中间包不作为交付；final包包含最终提示词版本。重新解压后文件清单哈希一致、包内助手路径/安装测试通过，实际解压程序界面与设置加载、核心0.18.8及SQLCipher可用均通过，测试进程已关闭。
+
+本次没有收费模型调用、真实聊天取样或新设备QQ取钥验收，未上传远端或向他人发送。3000–10000为模型生成目标，不能根据合成测试宣称所有真实模型均严格遵从；16384硬限及请求参数已有程序验证。单次上限不等于整次多步骤任务的总预算，总用量和失败调用继续保留账本。
+
+## 发行保留规则补正（2026-11-09）
+
+用户指出只保留两个最新版本未落实。原脚本仅匹配portable.exe，因此遗留0.18.6完整ZIP、0.18.8非final中间ZIP和孤立校验文件。本次修正prune_releases.ps1，将固定命名的便携EXE和完整ZIP统一按最新两个版本保留，同版本ZIP优先final，并删除无对应保留包的.sha256。只操作release根下匹配文件，保持原有路径/重定向检查，不递归清理目录。
+
+先运行合成回归复现旧脚本保留多余ZIP，更新后测试通过：跨格式共用两版本、final优先、孤立校验不算发行版、ZIP独立成为新版时淘汰同一旧版本的各格式、独立及汇总SHA256一致、无关ZIP/构建信息/用户子目录不变。实际运行后删除0.18.5孤立ZIP校验、0.18.6 ZIP及校验、0.18.8非final ZIP及校验；保留0.18.8和0.18.7的EXE/最终ZIP及独立校验，SHA256.txt包含四个包。
+
+独立ZIP生成后必须再次调用清理脚本，已同步AGENTS及PROMPT。仅发行维护规则与文档变化，没有修改应用二进制或版本；本次未重跑应用功能测试。
+
+## 0.18.9 每条回复独立额度（2026-11-09）
+
+用户进一步明确：每条回复范围0–16384，同一对话不共享额度；3000–10000只是推荐篇幅，不是上下限。0表示没有最低篇幅要求，不将API的max_tokens设为0。
+
+- 已移除context-memory固定3000 Token限制，中间总结与普通回答均独立请求最多16384。新默认预算和模型请求额度为16384；较小人工上限、真实接口及上下文限制继续生效。提示词明确可以短于3000或长于10000、不凑字。累计分析/日/月预算是独立用量约束，保留原预占和结算。
+- 先将简短输出测试改为默认/总结16384，旧实现因10000默认和3000总结上限不满足而失败；修复后通过。三种协议均实际断言max_tokens/max_output_tokens最大16384，接口超限仍拒收并保留用量。
+- 同一session连续两轮分别报告12000输出Token，使用实际核心调度与账本，验证run_id不同、session_id相同、两轮请求均获16384、累计输出24000合法。包内真实核心亦验证：每轮总预算20000时，两轮各独立预占16384、结算12000输出并成功完成；若误按session共享该轮总预算，第二轮将不够，此测试明确通过。
+- 简短总结格式、来源哈希和会话隔离不变；为避免符合Token上限的较长英文总结被旧20000字符边界截断，将context总结保护边界提高到100000字符，新增完整保存回归。group-ai-17使旧任务结果按新语义重新生成，旧历史与费用保留。
+- 215项核心、15组桌面及简短输出专项、13组界面/主进程、4项编译核心烟雾测试均通过；新增逐轮账本断言后又单独重跑workspace-agent通过。包内实际main/preload/core集成及上述逐轮额度测试通过。没有收费模型调用，不将合成测试等同真实模型篇幅遵从。
+- 核心重编、npm dist使用本地Electron运行时成功；verify_release逐字节核对当前桌面文件、core及许可。便携EXE SHA256 `fa53cb79f5b36e0b5aaf5700421fcd19ef30fecb02cdd79500784685cbc65fec`。
+
+交付 `release/QQ-Insight-0.18.9-rel-complete-win-x64.zip`，151377386字节，102文件；SHA256 `be327412e7f21795dfc47124da7d95ca79c94dda675a735be48637d2e8e888ed`，另附`.zip.sha256`。重新解压验证每个文件哈希、包内助手及安装探测、实际程序启动、设置加载、核心0.18.9和SQLCipher可用均通过，测试进程已关闭。ZIP完成后再次运行统一清理，release仅保留0.18.9、0.18.8两版各自EXE/最终ZIP及校验，0.18.7旧包与校验已删除。
+
+未上传远端、未向他人发送，未在新设备进行真实QQ取钥或真实模型验收；API实际输出长度仍取决于模型，3000–10000始终只是建议。
+
+## 0.18.10 全局聊天发送反馈（2026-11-09）
+
+用户反馈点击及Enter均无反应，未提供当前运行版本。原0.18.9包内简单合成发送可以通过，因此尚不能断言用户设备唯一原因。已复现并修复两条具体路径：空历史首次提交失败后输入被创建会话流程清空；其他对话仍在生成时，发送禁用但无任何忙碌说明。提交准备移入try、即时显示准备状态，失败同时给出toast，保留草稿；忙碌时显示原因及返回停止方式，结束后恢复按钮，不自动取消或增加并发。
+
+测试先复现首次失败丢草稿、切换后无等待说明，两项均失败后修复通过。renderer-agent改用真实鼠标点击，并覆盖延迟任务跨对话状态恢复。新增global-send以真实renderer/preload/main/core及本地HTTP合成模型覆盖首次HTTP503、保留问题及可见错误、点击重试、原生Enter追问；源码与包内均通过。原生Enter测试等待条件已补充本轮question，避免把上一轮已完成状态误认为本轮完成；此前测试等待竞态失败已消除，未以修改产品逻辑掩盖测试竞态。
+
+215项核心、15组桌面、简短输出专项、12组renderer及实际main/preload/core和global-send通过；最终控制状态修改后重跑agent/conversation/recent/global相关界面。4项编译核心烟雾、包内main与global-send、助手定位与清理专项通过。两次npm dist均成功，交付取最后构建；verify_release核对桌面、核心、许可逐字节一致。重新解压102文件，全部哈希通过；实际ZIP内QQ Insight.exe启动、设置、core health 0.18.10及SQLCipher可用，运行文件与最终构建逐字节一致。
+
+交付release/QQ-Insight-0.18.10-rel-complete-win-x64.zip，151380221字节，SHA256 da76b00ded893da395464aeeff77a88dd58585bf004c987032f9693fe1b612c9。便携EXE SHA256 3de84772158382bdb59504c6386c667b872af3107af1967384fc27342e97192a。ZIP验收后执行prune_releases，release只保留0.18.10和0.18.9两版各自EXE、ZIP及校验；0.18.8旧包和校验已删除。
+
+未上传远端、未收费调用真实模型、未操作真实QQ；用户设备的确切触发条件与新版实际复测仍未确认。旧实例须完全关闭后再从新版完整解压目录启动。
+
+## 0.18.11 并发、发送反馈与历史简化（2026-11-11）
+
+本次处理 0.18.11-rel 的合成验证，未打包、未上传、未调用收费模型，也未使用真实QQ记录或用户设备验收。
+
+- **并发与发送**：`workspace-agent` 主进程改为按账号/会话调度，不同对话并行、同一对话FIFO；`node tests/workspace-agent.test.js` 通过两个不同对话同时到达模型、同会话第二条排队、状态计数和真实核心工具回归。`renderer-agent` 用实际鼠标点击和Enter验证发送、切换对话并行、当前会话排队及失败保留草稿；`global-send` 经实际 main/preload/core 和本地HTTP合成模型验证 HTTP 503 后输入保留、点击重试和Enter追问。
+- **打开群不研究记忆**：核心 `coverage()` 不再调用 `_backfill()`，迁移移到用户实际发送的 `workspace_begin`；`test_context_pipeline` 第 19 项通过，确认仅打开/读取 coverage 不会迁移旧任务或改变已处理范围。用户显式设置的 `schedule_minutes` 未被自动修改。
+- **历史界面**：`ai-history.js` 去掉图标和预览杂项，`group-ai.js` 将耗时、分块、压缩、Token和逐次费用收进折叠详情；`renderer-history`、`renderer-recent-ai`、`renderer-ai` 通过。
+- **完整回归**：`npm run test:core` 215 项通过；`npm run test:desktop` 15 组通过；`renderer-conversation`、`renderer-agent`、`renderer-ai`、`renderer-recent-ai`、`renderer-history`、`renderer-workspace`、`global-send`、`main-smoke` 均通过。`main-smoke` 的既有 synthetic RPC 拒绝日志和 `renderer-agent` 的 GPU 缓存拒绝输出不属于失败。
+- **版本同步**：`package.json`、`package-lock.json`、`src/core/local_assistant/service.py` health、界面页脚、`AGENTS.md` 和许可清单均为 `0.18.11-rel`。版本改动后重跑 `main-smoke` 和 `renderer-agent`；未运行 `npm run dist`，因此没有 0.18.11 便携包或完整ZIP，也没有声称真实模型效果或在线QQ验收。
+
+## 0.18.12 群画像自动分析与历史结果精简（2026-11-13）
+
+本次处理 0.18.12-rel 的合成验证，未打包、未上传、未调用收费模型，也未使用真实QQ记录或用户设备验收。
+
+- **停止自动画像**：`ai.catalog` 将 `profile` 标记为不可定时；旧 `schedule_feature=profile` 在 `get_group` 中读为 `schedule_minutes=0`，`schedules()` 跳过画像及失效功能；主进程调度器再次拒绝 `profile`。手动画像分析路径保持不变，其他功能的显式定时分析不受影响。`test_schedule_disabled_and_confirmed_memory` 覆盖新保存拒绝、合法功能排程、旧画像排程跳过和手动画像记忆。
+- **历史结果精简**：`renderer-ai` 通过，确认群历史卡片不再渲染“技术详情”、Token、费用、压缩或分块，单页不显示分页；长期记忆库位于群聊设置，历史结果默认收起“来源与操作”。
+- **完整回归**：`npm run test:core` 215 项通过，`npm run test:desktop` 15 组通过；`renderer-ai`、`renderer-history`、`renderer-recent-ai` 与 `main-smoke` 通过。`main-smoke` 的 synthetic RPC 拒绝日志属于预期测试输出。
+- **版本同步**：`package.json`、`package-lock.json`、`src/core/local_assistant/service.py` health、界面页脚、`AGENTS.md`、`licenses/manifest.json` 与 `licenses/dependency-inventory.json` 均为 `0.18.12-rel`。未运行 `npm run dist`，因此没有 0.18.12 便携包或完整ZIP，也没有声称真实模型效果或在线QQ验收。

@@ -33,22 +33,175 @@ async function isQQRunning() {
 async function findRunningQQPath() {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const result = await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-    "Get-Process -Name QQ -ErrorAction SilentlyContinue | Where-Object Path | Select-Object -First 1 -ExpandProperty Path"], { timeout: 10000 });
+    "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Get-Process -Name QQ -ErrorAction SilentlyContinue | Where-Object Path | Select-Object -First 1 -ExpandProperty Path"], { timeout: 10000 });
   const candidate = result.stdout.trim().split(/\r?\n/)[0];
   return candidate && fs.existsSync(candidate) ? candidate : '';
 }
 
-async function findQQExecutable() {
-  const running = await findRunningQQPath();
-  if (running) return running;
+function resolveQQWrapperNode(qqExePath) {
+  if (!qqExePath || !fs.existsSync(qqExePath)) return '';
+  const installDir = path.dirname(path.resolve(qqExePath));
+  const direct = path.join(installDir, 'resources', 'app', 'wrapper.node');
+  if (fs.existsSync(direct)) return direct;
+  const versionsDir = path.join(installDir, 'versions');
+  if (!fs.existsSync(versionsDir)) return '';
+  for (const configPath of [path.join(versionsDir, 'config.json'), path.join(installDir, 'config.json')]) {
+    if (!fs.existsSync(configPath)) continue;
+    try {
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      const curVersion = typeof config?.curVersion === 'string' ? config.curVersion.trim() : '';
+      if (curVersion && curVersion === path.basename(curVersion) && curVersion !== '.' && curVersion !== '..') {
+        const configured = path.join(versionsDir, curVersion, 'resources', 'app', 'wrapper.node');
+        if (fs.existsSync(configured)) return configured;
+      }
+    } catch {
+      // Ignore malformed config and fall back to scanning versions.
+    }
+  }
+  try {
+    const entries = fs.readdirSync(versionsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(versionsDir, entry.name, 'resources', 'app', 'wrapper.node'))
+      .filter((candidate) => fs.existsSync(candidate));
+    if (entries.length === 1) return entries[0];
+    if (entries.length > 1) {
+      entries.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+      return entries[0];
+    }
+  } catch {
+    // Ignore unreadable versions directory.
+  }
+  return '';
+}
+
+function collectLocalProgramQQCandidates(programsDir, maxDepth = 3) {
+  const results = [];
+  if (!programsDir || !fs.existsSync(programsDir)) return results;
+  function walk(dir, depth) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isFile() && entry.name.toLowerCase() === 'qq.exe') {
+        results.push(fullPath);
+      } else if (entry.isDirectory() && depth < maxDepth) {
+        if (depth === 0 && !/qq|tencent/i.test(entry.name)) continue;
+        walk(fullPath, depth + 1);
+      }
+    }
+  }
+  walk(programsDir, 0);
+  return results;
+}
+
+async function discoverSystemQQCandidates() {
+  if (process.platform !== 'win32') return [];
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    '$ErrorActionPreference="SilentlyContinue";',
+    '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);',
+    '$found = New-Object System.Collections.Generic.List[string];',
+    'function Add-Cand([string]$p) { if ($p) { $c = $p.Trim().Trim(\'"\'); if ($c -match "QQ\\.exe$" -and (Test-Path -LiteralPath $c -PathType Leaf)) { $found.Add($c) } } }',
+    'function Add-Dir([string]$d) { if ($d) { $c = Join-Path ($d.Trim().Trim(\'"\')) "QQ.exe"; Add-Cand $c } }',
+    'foreach ($rp in @("HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QQ","HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NTQQ","HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*","HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*","HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*")) {',
+    '  Get-ItemProperty $rp | Where-Object { $_.DisplayName -match "^QQ\\b|QQNT|腾讯QQ" -or $_.PSChildName -in @("QQ","NTQQ") } | ForEach-Object {',
+    '    Add-Dir $_.InstallLocation;',
+    '    if ($_.DisplayIcon) { Add-Cand (($_.DisplayIcon -split ",")[0]) }',
+    '    if ($_.UninstallString) { $u = $_.UninstallString.Trim(); if ($u.StartsWith(\'"\')) { $u = $u.Substring(1).Split(\'"\')[0] } elseif ($u.ToLower().IndexOf(".exe") -gt 0) { $u = $u.Substring(0, $u.ToLower().IndexOf(".exe") + 4) }; if ($u) { Add-Dir (Split-Path -Parent $u) } }',
+    '  }',
+    '}',
+    'foreach ($ap in @("HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\QQ.exe","HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\QQ.exe")) {',
+    '  $v = (Get-ItemProperty $ap)."(default)"; Add-Cand $v',
+    '}',
+    'foreach ($tp in @("HKLM:\\SOFTWARE\\Tencent\\QQ*","HKLM:\\SOFTWARE\\WOW6432Node\\Tencent\\QQ*","HKCU:\\SOFTWARE\\Tencent\\QQ*")) {',
+    '  Get-ItemProperty $tp | ForEach-Object { Add-Dir $_.Install; Add-Dir $_.InstallPath }',
+    '}',
+    '$sh = New-Object -ComObject WScript.Shell;',
+    '$lnkRoots = @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("CommonDesktopDirectory"), [Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("CommonPrograms")) | Where-Object { $_ -and (Test-Path $_) };',
+    'foreach ($root in $lnkRoots) {',
+    '  Get-ChildItem -LiteralPath $root -Filter "*QQ*.lnk" -File | ForEach-Object { try { Add-Cand ($sh.CreateShortcut($_.FullName).TargetPath) } catch {} };',
+    '  Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match "QQ|Tencent|腾讯" } | ForEach-Object {',
+    '    Get-ChildItem -LiteralPath $_.FullName -Filter "*QQ*.lnk" -File | ForEach-Object { try { Add-Cand ($sh.CreateShortcut($_.FullName).TargetPath) } catch {} }',
+    '  }',
+    '}',
+    '$found | Select-Object -Unique | ForEach-Object { [Console]::WriteLine($_) }',
+  ].join(' ');
+  const result = await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { timeout: 10000 });
+  if (!result.ok) return [];
+  return result.stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && fs.existsSync(line));
+}
+
+function rankQQCandidates(candidates) {
+  const seen = new Set();
+  const unique = [];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const resolved = path.resolve(candidate);
+    const key = resolved.toLowerCase();
+    if (seen.has(key) || !fs.existsSync(resolved)) continue;
+    seen.add(key);
+    unique.push(resolved);
+  }
+  const scored = unique.map((candidate, index) => {
+    const hasWrapper = Boolean(resolveQQWrapperNode(candidate));
+    const looksPluginBuild = /with-plugins|liteloader|plugin/i.test(candidate);
+    return { candidate, index, hasWrapper, looksPluginBuild };
+  });
+  scored.sort((a, b) => (
+    Number(b.hasWrapper) - Number(a.hasWrapper)
+    || Number(a.looksPluginBuild) - Number(b.looksPluginBuild)
+    || a.index - b.index
+  ));
+  return scored.map((entry) => entry.candidate);
+}
+
+function commonDriveQQCandidates() {
   const candidates = [
     process.env.QQ_INSIGHT_QQ_EXE,
     path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tencent', 'QQNT', 'QQ.exe'),
     path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Tencent', 'QQNT', 'QQ.exe'),
     path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'talk', 'QQ.exe'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'QQ', 'QQ.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tencent', 'QQNT', 'QQ.exe'),
   ].filter(Boolean);
-  return candidates.find((candidate) => fs.existsSync(candidate)) || '';
+  if (process.platform === 'win32') {
+    for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const root = `${letter}:\\`;
+      if (!fs.existsSync(root)) continue;
+      for (const rel of [
+        ['Program Files', 'Tencent', 'QQNT', 'QQ.exe'],
+        ['Program Files (x86)', 'Tencent', 'QQNT', 'QQ.exe'],
+        ['Tencent', 'QQNT', 'QQ.exe'],
+        ['QQNT', 'QQ.exe'],
+        ['QQ', 'QQ.exe'],
+      ]) {
+        const full = path.join(root, ...rel);
+        if (fs.existsSync(full)) candidates.push(full);
+      }
+    }
+  }
+  return candidates;
+}
+
+async function findQQExecutable(options = {}) {
+  const running = options.skipRunning ? '' : await findRunningQQPath();
+  if (running) return running;
+  const envExplicit = process.env.QQ_INSIGHT_QQ_EXE;
+  if (envExplicit && fs.existsSync(envExplicit)) return path.resolve(envExplicit);
+
+  const localPrograms = options.localProgramsDir || (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '');
+  const systemCandidates = options.skipSystemDiscovery ? [] : await discoverSystemQQCandidates();
+  const candidates = [
+    ...systemCandidates,
+    ...commonDriveQQCandidates(),
+    ...collectLocalProgramQQCandidates(localPrograms),
+  ];
+  const ranked = rankQQCandidates(candidates);
+  return ranked[0] || '';
 }
 
 async function waitUntilStopped(timeoutMs = 15000, signal) {
@@ -102,8 +255,8 @@ async function waitForDatabaseSettled(sourcePath, { signal, timeoutMs = 10000, q
   throw Object.assign(new Error('QQ 已退出，但聊天数据库仍在变化。请稍等片刻后重试。'), { code: 'SOURCE_STILL_BUSY' });
 }
 
-async function syncQQBeforeImport({ sourcePath, signal, onProgress = () => {}, syncTimeoutMs = 180000 } = {}) {
-  const executable = await findQQExecutable();
+async function syncQQBeforeImport({ sourcePath, qqExecutable = '', signal, onProgress = () => {}, syncTimeoutMs = 180000 } = {}) {
+  const executable = (qqExecutable && fs.existsSync(qqExecutable) ? qqExecutable : '') || await findQQExecutable();
   if (!executable) throw Object.assign(new Error('未找到 QQ.exe，请先安装或启动一次 QQ。'), { code: 'QQ_NOT_FOUND' });
   await stopQQ({ onProgress, signal });
   if (signal?.aborted) throw Object.assign(new Error('已取消更新聊天记录。'), { code: 'SOURCE_UPDATE_CANCELLED' });
@@ -150,11 +303,11 @@ async function syncQQBeforeImport({ sourcePath, signal, onProgress = () => {}, s
   onProgress('聊天数据库已就绪，正在解密并更新本地索引…');
 }
 
-async function prepareQQDatabase({ sourcePath, signal, onProgress = () => {}, syncOnline = false } = {}, dependencies = {}) {
+async function prepareQQDatabase({ sourcePath, qqExecutable = '', signal, onProgress = () => {}, syncOnline = false } = {}, dependencies = {}) {
   const stop = dependencies.stopQQ || stopQQ;
   const settle = dependencies.waitForDatabaseSettled || waitForDatabaseSettled;
   const sync = dependencies.syncQQBeforeImport || syncQQBeforeImport;
-  if (syncOnline) return sync({ sourcePath, signal, onProgress });
+  if (syncOnline) return sync({ sourcePath, qqExecutable, signal, onProgress });
   onProgress('正在准备读取本机已有聊天记录…');
   await stop({ signal, onProgress });
   await settle(sourcePath, { signal });
@@ -162,10 +315,13 @@ async function prepareQQDatabase({ sourcePath, signal, onProgress = () => {}, sy
 }
 
 module.exports = {
+  collectLocalProgramQQCandidates,
   delay,
   prepareQQDatabase,
   findQQExecutable,
   isQQRunning,
+  rankQQCandidates,
+  resolveQQWrapperNode,
   sourceSignature,
   stopQQ,
   syncQQBeforeImport,
