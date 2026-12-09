@@ -856,6 +856,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('#add-model-profile').addEventListener('click', addModelProfile);
   $('#save-model-profile').addEventListener('click',()=>saveModelProfile().catch(error=>toast(errorMessage(error),'error')));
   $('#discover-models').addEventListener('click', discoverModelOptions);
+  $('#import-local-configs')?.addEventListener('click', async () => {
+    const button = $('#import-local-configs');
+    if (button) { button.disabled = true; button.textContent = '正在扫描本地配置…'; }
+    try {
+      const result = await window.qqInsight.importLocalConfigs();
+      if (result.settings) adoptSettings(result.settings);
+      if (result.items?.length) {
+        const first = result.items[0];
+        if (first?.id) state.editingModelProfileId = first.id;
+        renderModelProfiles();
+        renderModelEditor();
+        toast(`已读取 ${result.totalFound} 套本地配置（新增 ${result.importedCount} 套，更新 ${result.updatedCount} 套）`, 'success');
+        $('#model-edit-status').textContent = `已从本机 .codex / .claude / CC Switch / Magpie 读取 ${result.totalFound} 套配置，选中后点「保存并使用」即可切换。`;
+      } else {
+        toast('未在 .codex / .claude / CC Switch / Magpie 中发现可导入的 API 配置', 'info');
+      }
+    } catch (error) {
+      toast(errorMessage(error), 'error');
+    } finally {
+      if (button) { button.disabled = false; button.textContent = '一键读取本地配置'; }
+    }
+  });
   $('#model-provider').addEventListener('change', () => {
     settingsUI.providerManual = true;
     applyProviderDefault();

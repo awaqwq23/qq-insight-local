@@ -7,6 +7,7 @@ const { SettingsStore } = require('./settings-store');
 const {createOutputSettings}=require('./output-settings');
 const { extractNtqqDatabaseKey } = require('./key-extractor');
 const { discoverModels } = require('./model-discovery');
+const { importLocalAIConfigs } = require('./local-config-import');
 const {limitsFor}=require('./model-limits');
 const {testCapacity}=require('./model-capacity-test');
 const { officialPrice,officialPriceCatalog }=require('./official-pricing');
@@ -180,6 +181,7 @@ app.whenReady().then(async () => {
     settingsStore.recordModelCatalog(configuration,result);
     return {...result,settings:settingsStore.publicValue()};
   }));
+  ipcMain.handle('model:import-local-configs', ipcSafe(() => importLocalAIConfigs({ store: settingsStore })));
   ipcMain.handle('model:pricing',()=>({text:officialPrice(settingsStore.data.modelProfiles.find(p=>p.id===settingsStore.data.activeModelProfileId)),vision:officialPrice(settingsStore.data.mediaProfiles.vision),speech:officialPrice(settingsStore.data.mediaProfiles.speech)}));
   ipcMain.handle('model:discover-media',ipcSafe(async(_,kind)=>{
     if(!['vision','speech'].includes(kind))throw new Error('模型类型无效。');

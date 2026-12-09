@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('qqInsight', {
   testMediaModel: kind => ipcRenderer.invoke('model:test-media',kind),
   transcribeFile: () => ipcRenderer.invoke('model:transcribe-file'),
   discoverModels: (input) => ipcRenderer.invoke('model:discover', input),
+  importLocalConfigs: () => ipcRenderer.invoke('model:import-local-configs'),
   modelLimits: input => ipcRenderer.invoke('model:limits',input),
   testCapacity: input => ipcRenderer.invoke('model:test-capacity',input),
   cancelCapacity: () => ipcRenderer.invoke('model:cancel-capacity'),
