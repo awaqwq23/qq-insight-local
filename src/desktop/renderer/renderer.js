@@ -10,6 +10,9 @@ const state = {
   overview: null,
   settings: null,
   sources: [],
+  sourceRequest: 0,
+  hasConfiguredDirectory: false,
+  syncDiscovering: false,
   importedAccounts: [],
   manualFile: null,
   transferBusy: false,
@@ -231,7 +234,7 @@ function uniqueAccounts() {
   const map = new Map(state.importedAccounts.map(account => [account.account_id, account]));
   for (const source of state.sources) {
     const existing = map.get(source.account_id);
-    if (!existing || existing.offline || (source.source_kind === 'plaintext' && existing.source_kind !== 'plaintext')) map.set(source.account_id, source);
+    if (!existing || existing.offline || (source.configured_directory && !existing.configured_directory)) map.set(source.account_id, source);
   }
   return [...map.values()];
 }
@@ -268,11 +271,11 @@ function renderAccountRail() {
 
   $('#sidebar-scan').disabled = false;
   $('#sidebar-account-list').innerHTML = accounts.length
-    ? accounts.map((source) => `<button class="sidebar-account ${state.settings?.activeAccountId === source.account_id ? 'active' : ''}" data-account-id="${escapeHtml(source.account_id)}" title="${escapeHtml(source.account_label)}" aria-label="${escapeHtml(source.account_label)}">${accountAvatar(source)}<span class="account-copy"><strong>${escapeHtml(source.account_label)}</strong><small>${source.offline ? '本地记录 · 可浏览' : source.last_imported_at ? '已导入 · 可同步' : source.requires_decryption ? '已发现 · 待解密' : '已发现 · 可导入'}</small></span></button>`).join('')
+    ? accounts.map((source) => `<button class="sidebar-account ${state.settings?.activeAccountId === source.account_id ? 'active' : ''}" data-account-id="${escapeHtml(source.account_id)}" title="${escapeHtml([source.account_label, source.configured_directory ? 'QQ 当前配置目录' : '', source.path].filter(Boolean).join(' · '))}" aria-label="${escapeHtml(source.account_label)}">${accountAvatar(source)}<span class="account-copy"><strong>${escapeHtml(source.account_label)}</strong><small>${source.configured_directory ? 'QQ 当前配置目录 · ' : ''}${source.offline ? '本地记录 · 可浏览' : source.last_imported_at ? '已导入 · 可同步' : source.requires_decryption ? '已发现 · 待解密' : '已发现 · 可导入'}</small></span></button>`).join('')
     : '<div class="rail-empty">未发现 QQ 账号。应用会自动扫描标准数据目录。</div>';
   document.querySelectorAll('.sidebar-account').forEach((node) => node.addEventListener('click', () => selectAccount(node.dataset.accountId)));
 
-  const active = accounts.find((source) => source.account_id === state.settings?.activeAccountId) || accounts[0];
+  const active = state.settings?.activeAccountId ? accounts.find((source) => source.account_id === state.settings.activeAccountId) : accounts[0];
   $('#active-context').textContent = active ? `QQ / ${active.account_label}` : 'QQ / 未发现账号';
   renderSyncActions(active);
 }
@@ -289,7 +292,7 @@ function renderSources() {
     return;
   }
   container.innerHTML = state.sources.length
-    ? state.sources.map((source) => `<button class="source-item ${state.settings?.activeAccountId === source.account_id ? 'selected' : ''}" data-source-id="${source.id}" data-account-id="${escapeHtml(source.account_id)}" title="${escapeHtml(source.account_label)}" aria-label="${escapeHtml(source.account_label)}"><span class="source-icon">${source.source_kind === 'plaintext' ? '✓' : '🔒'}</span><span><strong>${escapeHtml(source.account_label)}</strong><small>${source.source_kind === 'plaintext' ? '明文快照，可直接导入' : '加密数据库，确认风险后自动取钥'} · ${formatNumber(Math.round(source.size / 1048576))} MB${source.last_imported_at ? ' · 已导入' : ''}</small></span><b>${source.last_imported_at ? '更新' : '获取'}</b></button>`).join('')
+    ? state.sources.map((source) => `<button class="source-item ${state.settings?.activeAccountId === source.account_id ? 'selected' : ''}" data-source-id="${escapeHtml(source.id)}" data-account-id="${escapeHtml(source.account_id)}" title="${escapeHtml([source.account_label, source.configured_directory ? 'QQ 当前配置目录' : '', source.path].filter(Boolean).join(' · '))}" aria-label="${escapeHtml(source.account_label)}"><span class="source-icon">${source.source_kind === 'plaintext' ? '✓' : '🔒'}</span><span><strong>${escapeHtml(source.account_label)}</strong><small>${source.configured_directory ? 'QQ 当前配置目录 · ' : ''}${source.source_kind === 'plaintext' ? '明文快照，可直接导入' : '加密数据库，确认风险后自动取钥'} · ${formatNumber(Math.round(source.size / 1048576))} MB${source.last_imported_at ? ' · 已导入' : ''}<br>${escapeHtml(source.path || '')}</small></span><b>${source.last_imported_at ? '更新' : '获取'}</b></button>`).join('')
     : '<div class="empty">未在标准目录中发现 nt_msg.db。请确认本机已登录过 NTQQ。</div>';
   document.querySelectorAll('.source-item').forEach((node) => node.addEventListener('click', async () => {
     await selectAccount(node.dataset.accountId);
@@ -308,33 +311,47 @@ function renderAccountEditor() {
 }
 
 async function discoverSources() {
+  const request = ++state.sourceRequest;
+  const scope = activeScope();
+  state.sources = [];
+  state.hasConfiguredDirectory = false;
   $('#scan-sources').disabled = true;
   $('#sidebar-scan').disabled = true;
   try {
-    const result = await window.qqInsight.discoverSources(state.settings?.activePlatform || 'qq');
+    const result = await window.qqInsight.discoverSources(scope.platform);
+    if (request !== state.sourceRequest || scope.account_id !== activeScope().account_id || scope.platform !== activeScope().platform) return false;
+    state.hasConfiguredDirectory = !!result.has_configured_directory;
     state.sources = result.items || [];
     state.importedAccounts = result.accounts || [];
-    adoptSettings(result.settings);
+    adoptSettings({...result.settings, activeAccountId: scope.account_id, activePlatform: scope.platform});
     const accounts = uniqueAccounts();
-    if (accounts.length && !accounts.some((item) => item.account_id === state.settings.activeAccountId)) {
+    if (!scope.account_id && accounts.length) {
       adoptSettings(await window.qqInsight.saveSettings({ activeAccountId: accounts[0].account_id }));
     }
     renderAccountRail();
     renderSources();
     renderPlatformOptions();
     $('#manual-accounts').innerHTML = accounts.map(account => `<option value="${escapeHtml(account.account_id)}">${escapeHtml(account.account_label)}</option>`).join('');
+    return true;
   } catch (error) {
+    if (request !== state.sourceRequest) return false;
+    state.sources = [];
+    renderAccountRail();
+    renderSources();
     toast(errorMessage(error), 'error');
+    return false;
   } finally {
-    $('#scan-sources').disabled = false;
-    $('#sidebar-scan').disabled = state.settings?.activePlatform !== 'qq';
+    if (request === state.sourceRequest) {
+      $('#scan-sources').disabled = false;
+      $('#sidebar-scan').disabled = state.settings?.activePlatform !== 'qq';
+    }
   }
 }
 
 function preferredSource(accountId) {
-  return state.sources
-    .filter((item) => item.account_id === accountId)
-    .sort((a, b) => Number(a.requires_decryption) - Number(b.requires_decryption))[0];
+  const candidates = state.sources.filter((item) => item.account_id === accountId);
+  return candidates.find((item) => item.configured_directory)
+    || (state.hasConfiguredDirectory ? undefined : candidates[0]);
 }
 
 async function syncCurrent() {
@@ -343,16 +360,26 @@ async function syncCurrent() {
     toast('微信接口已预留，当前版本只实现 QQ。');
     return;
   }
-  if (!state.sources.length) await discoverSources();
-  const source = preferredSource(state.settings?.activeAccountId);
-  if (!source) {
-    showView('settings');
-    showSettingsPage('data');
-    $('#database-transfer-card').scrollIntoView({ block: 'center' });
-    toast('选择已有数据库或软件备份导入；演示库也使用下方入口。');
-    return;
+  if (state.syncDiscovering || state.transferBusy || state.pendingSource) return;
+  const scope = activeScope();
+  state.syncDiscovering = true;
+  $('#sync-button').disabled = true;
+  try {
+    if (!await discoverSources()) return;
+    if (scope.account_id !== activeScope().account_id || scope.platform !== activeScope().platform) return;
+    const source = preferredSource(scope.account_id);
+    if (!source) {
+      showView('settings');
+      showSettingsPage('data');
+      $('#database-transfer-card').scrollIntoView({ block: 'center' });
+      toast(state.hasConfiguredDirectory ? 'QQ 当前配置目录中未发现此账号的数据库。请查看下方来源路径，手动选择或导入。' : '选择已有数据库或软件备份导入；演示库也使用下方入口。');
+      return;
+    }
+    await prepareSource(source.id);
+  } finally {
+    state.syncDiscovering = false;
+    $('#sync-button').disabled = false;
   }
-  await prepareSource(source.id);
 }
 
 async function openDemoImport() {

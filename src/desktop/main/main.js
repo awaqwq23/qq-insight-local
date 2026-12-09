@@ -39,6 +39,7 @@ let core;
 let requestId = 0;
 const pending = new Map();
 const discoveredSources = new Map();
+let discoveryRequest = 0;
 let settingsStore;
 let activeSourceOperation = null;
 let aiCoordinator;
@@ -266,8 +267,10 @@ app.whenReady().then(async () => {
     }finally{mediaBusy=false;}
   }));
   ipcMain.handle('source:discover', async (_, platform = 'qq') => {
+    const request = ++discoveryRequest;
     const extraRoots = process.env.QQ_INSIGHT_SCAN_ROOT ? [process.env.QQ_INSIGHT_SCAN_ROOT] : [];
     const result = await rpc('source.discover', { platform, extra_roots: extraRoots });
+    if (request !== discoveryRequest) throw new Error('已有更新的来源扫描。');
     discoveredSources.clear();
     for (const item of result.items || []) {
       const account = settingsStore.publicValue().accounts[item.account_id] || {};

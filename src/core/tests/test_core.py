@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import shutil
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import sqlcipher3.dbapi2 as sqlcipher
 
@@ -238,8 +240,33 @@ class CoreTest(unittest.TestCase):
             ini = root / "UserDataInfo.ini"
             ini.write_text(f"[UserDataSet]\nUserDataSavePathType=2\nUserDataSavePath={custom_dir}\n", encoding="utf-8")
             parsed = QQSourceAdapter._parse_userdata_info_ini(ini)
-            self.assertIn(custom_dir, parsed)
-            self.assertIn(custom_dir / "Tencent Files", parsed)
+            self.assertIn(custom_dir.resolve(), parsed)
+            self.assertIn(custom_dir.resolve() / "Tencent Files", parsed)
+
+    def test_changed_directory_wins_while_old_database_remains(self):
+        from local_assistant.sources import QQSourceAdapter
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            old, new = root / "old", root / "移动后的记录"
+            for location in (old, new):
+                source = location / "123456" / "nt_db" / "nt_msg_plain.db"
+                source.parent.mkdir(parents=True)
+                self.make_plain_database(source)
+            ini = root / "public" / "Documents" / "Tencent" / "QQ" / "UserDataInfo.ini"
+            ini.parent.mkdir(parents=True)
+            service = AssistantService(root / "app")
+            with patch.dict(os.environ, {"PUBLIC": str(root / "public"), "APPDATA": str(root / "roaming")}), \
+                    patch.object(QQSourceAdapter, "_default_roots", side_effect=lambda configured: [old, *configured]):
+                for location, encoding in ((old, "utf-8-sig"), (new, "utf-16-le")):
+                    ini.write_text(f'[UserDataSet]\nUserDataSavePathType=2\nUserDataSavePath="{location}"\n', encoding=encoding)
+                    result = service.discover_sources()
+                    self.assertTrue(result["has_configured_directory"])
+                    self.assertTrue(result["items"][0]["configured_directory"])
+                    self.assertTrue(Path(result["items"][0]["path"]).is_relative_to(location.resolve()))
+                self.assertEqual([s["configured_directory"] for s in result["items"]], [True, False])
+                ini.write_text(f"[UserDataSet]\nUserDataSavePathType=0\nUserDataSavePath={new}", encoding="utf-8")
+                self.assertFalse(service.discover_sources()["has_configured_directory"])
 
 
 if __name__ == "__main__":
