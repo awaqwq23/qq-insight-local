@@ -1,6 +1,6 @@
 {
   "name": "qq-insight-local",
-  "version": "0.18.26-rel",
+  "version": "0.18.27-rel",
   "description": "本地优先的 QQ 聊天快照分析工具",
   "main": "src/desktop/main/bootstrap.js",
   "author": "awaqwq23 and contributors",

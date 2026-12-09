@@ -1,16 +1,17 @@
 // Real imported-record acceptance. Full answers are private user reports, never console logs.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),readline=require('node:readline'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'..'),python='C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
+const root=path.resolve(__dirname,'..');
+const {python,pythonArgs}=require('./python-command.cjs');
 async function run({directory,profile,apiKey,account,subscription=false}){
  const manifest=JSON.parse(fs.readFileSync(path.join(directory,'范围与校验基准_个人资料.json'),'utf8'));assert.equal(account,manifest.account_id);
  const packed=path.join(root,'release/win-unpacked/resources'),modules=process.argv.includes('--candidate')?path.join(root,'src/desktop/main'):path.join(packed,'app.asar/src/desktop/main');
  const {generate}=require(path.join(modules,'model-gateway')),{createAICoordinator}=require(path.join(modules,'ai-coordinator')),{createWorkspaceAgent}=require(path.join(modules,'workspace-agent'));
  const {meteredCall}=require(path.join(modules,'media-gateway'));
  const fromSource=process.argv.includes('--source-core');
- const core=cp.spawn(fromSource?python:process.argv.includes('--candidate')?path.join(root,'build/core/qq-insight-core.exe'):path.join(packed,'core/qq-insight-core.exe'),[...(fromSource?[path.join(root,'src/core/assistant_core.py')]:[]),'--data-dir',path.join(directory,'workspace')],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
+ const core=cp.spawn(fromSource?python:process.argv.includes('--candidate')?path.join(root,'build/core/qq-insight-core.exe'):path.join(packed,'core/qq-insight-core.exe'),[...(fromSource?[...pythonArgs,path.join(root,'src/core/assistant_core.py')]:[]),'--data-dir',path.join(directory,'workspace')],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let sequence=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{try{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message),{code:r.error.code})):p.resolve(r.result);}catch{}});
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});core.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});
- const inspect=input=>{const p=cp.spawnSync(python,['scripts/private-acceptance-data.py'],{cwd:root,windowsHide:true,input:JSON.stringify({directory,...input}),encoding:'utf8',maxBuffer:32*1024*1024,env:{...process.env,PYTHONUTF8:'1'}});if(p.status!==0)throw Object.assign(new Error('本地校验失败'),{code:'LOCAL_CHECK_FAILED'});return JSON.parse(p.stdout);};
+ const inspect=input=>{const p=cp.spawnSync(python,[...pythonArgs,path.join(root,'scripts/private-acceptance-data.py')],{cwd:root,windowsHide:true,input:JSON.stringify({directory,...input}),encoding:'utf8',maxBuffer:32*1024*1024,env:{...process.env,PYTHONUTF8:'1'}});if(p.status!==0)throw Object.assign(new Error('本地校验失败'),{code:'LOCAL_CHECK_FAILED'});return JSON.parse(p.stdout);};
  const write=(name,value)=>{const file=path.join(directory,name);if(/分析结果_个人|证据复核_个人/.test(name)&&fs.existsSync(file))fs.copyFileSync(file,path.join(directory,`历史_${Date.now()}_${name}`));fs.writeFileSync(file,typeof value==='string'?value:JSON.stringify(value,null,2),'utf8');};
  const resultFile=path.join(directory,'测试汇总.json');let outcomes=fs.existsSync(resultFile)?JSON.parse(fs.readFileSync(resultFile,'utf8')).outcomes:[];if(fs.existsSync(resultFile)){const previous=JSON.parse(fs.readFileSync(resultFile,'utf8'));outcomes=outcomes.map(o=>({...o,model:o.model||previous.model}));}
  const spend=subscription?require('./subscription-spend.cjs').createGuard({file:path.join(directory,'订阅额度与用量.json'),quota:()=>require('./subscription-spend.cjs').readQuota(apiKey)}):require('./private-spend.cjs').createGuard({file:path.join(directory,'费用保护与用量.json'),balance:async()=>{

@@ -41,7 +41,7 @@ async function run() {
 
     for (const [failure, code] of [
       ['QQ installation not found in registry', 'KEY_HELPER_QQ_NOT_FOUND'],
-      ['Multiple version directories found in C:\\synthetic-private. Please specify WrapperNodePath manually.', 'KEY_HELPER_QQ_VERSION'],
+      ['Multiple version directories found in synthetic-private. Please specify WrapperNodePath manually.', 'KEY_HELPER_QQ_VERSION'],
       ["Target pattern 'nt_sqlite3_key_v2: db=%p zDb=%s' not found in .rdata section", 'KEY_HELPER_QQ_UNSUPPORTED'],
       ['启动 QQ 进程并附加调试器失败。错误: 5', 'KEY_HELPER_ACCESS_DENIED'],
       ['Cannot create type. Only core types are supported in this language mode.', 'KEY_HELPER_BLOCKED'],

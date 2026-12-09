@@ -152,8 +152,6 @@ class QQSourceAdapter:
         public_root = os.environ.get("PUBLIC")
         if public_root:
             ini_candidates.append(Path(public_root) / "Documents" / "Tencent" / "QQ" / "UserDataInfo.ini")
-        elif os.name == "nt":
-            ini_candidates.append(Path(r"C:\Users\Public\Documents\Tencent\QQ\UserDataInfo.ini"))
         for variable, suffix in (
             ("APPDATA", ("QQ", "UserDataInfo.ini")),
             ("APPDATA", ("Tencent", "QQ", "UserDataInfo.ini")),

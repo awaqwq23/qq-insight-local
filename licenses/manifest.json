@@ -1,6 +1,6 @@
 {
   "application": "QQ Insight",
-  "version": "0.18.26-rel",
+  "version": "0.18.27-rel",
   "files": [
     {
       "file": "Electron-37.10.3.txt",

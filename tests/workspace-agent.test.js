@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),readline=require('node:readline');
 const {createWorkspaceAgent,registerWorkspaceAgent}=require('../src/desktop/main/workspace-agent');
-const python=process.env.QQ_INSIGHT_PYTHON||'C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
+const {python,pythonArgs}=require('../scripts/python-command.cjs');
+const root=path.resolve(__dirname,'..');
 function compressionResponse(input){
  if(!input.request.system.startsWith('只整理供后续查阅'))return;
  const p=JSON.parse(input.request.user),groups=new Map();
@@ -29,8 +30,8 @@ async function main(){
   assert.equal(modelCalls,0);
   assert.equal(calls.at(-1).method,'workspace.finish','ordinary missing-model failures are persisted');
  }
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-agent-'));const seeded=cp.spawnSync(python,['tests/workspace-fixture.py',dir,'--autonomy'],{encoding:'utf8',windowsHide:true});assert.equal(seeded.status,0,seeded.stderr);
- const core=cp.spawn(python,['src/core/assistant_core.py','--data-dir',dir],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-agent-'));const seeded=cp.spawnSync(python,[...pythonArgs,path.join(root,'tests/workspace-fixture.py'),dir,'--autonomy'],{encoding:'utf8',windowsHide:true});assert.equal(seeded.status,0,seeded.stderr);
+ const core=cp.spawn(python,[...pythonArgs,path.join(root,'src/core/assistant_core.py'),'--data-dir',dir],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let id=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{const r=JSON.parse(line),p=pending.get(r.id);if(!p)return;pending.delete(r.id);r.error?p.reject(Object.assign(new Error(r.error.message),{code:r.error.code})):p.resolve(r.result);});
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const key=++id;pending.set(key,{resolve,reject});core.stdin.write(JSON.stringify({id:key,jsonrpc:'2.0',method,params})+'\n');});
  const profile={id:'synthetic',model:'synthetic',provider:'openai-compatible',baseUrl:'https://example.test/v1',limits:{context_tokens:262144,output_tokens:2048,basis:'manual'}};

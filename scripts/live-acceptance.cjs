@@ -2,7 +2,7 @@
 const fs=require('node:fs');const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const cp=require('node:child_process');const readline=require('node:readline');
-const PYTHON='C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe';
+const {python:PYTHON,pythonArgs}=require('./python-command.cjs');
 const baseRelay='https://app.soruxgpt.com/api/codex';
 async function relayBilling(secrets){
  const response=await fetch(baseRelay+'/usage',{headers:{Authorization:'Bearer '+secrets.sorux},redirect:'error',signal:AbortSignal.timeout(20000)});
@@ -28,9 +28,9 @@ async function syntheticAcceptance(secrets){
  const local=process.argv.includes('--local');
  const directory=local?path.join(process.env.APPDATA,'qq-insight-local/data'):path.join(root,'build/live/synthetic-'+Date.now());
  let scope={account_id:'synthetic',conversation_id:'synthetic-group'};
- if(local){const lookup=cp.spawnSync(PYTHON,['scripts/live-scope.py',directory],{cwd:root,windowsHide:true,input:JSON.stringify({scope_hint:secrets.scope_hint,resume_profile:secrets.resume_latest?(intern?'intern-live':'sorux-live'):null,compression:secrets.only}),encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}});if(lookup.status!==0)throw Object.assign(new Error('Scope unavailable or busy'),{code:'LOCAL_SCOPE_UNAVAILABLE'});scope=JSON.parse(lookup.stdout);console.log(JSON.stringify({stage:'scope',source:'local-imported',total_messages:scope.total}));}
- else{fs.mkdirSync(directory,{recursive:true});const seed=cp.spawnSync(PYTHON,['scripts/live-fixture.py',directory],{cwd:root,windowsHide:true,encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}});if(seed.status!==0)throw Object.assign(new Error('Seed failed'),{code:'SEED_FAILED'});}
- const core=cp.spawn(PYTHON,['src/core/assistant_core.py','--data-dir',directory],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
+ if(local){const lookup=cp.spawnSync(PYTHON,[...pythonArgs,path.join(root,'scripts/live-scope.py'),directory],{cwd:root,windowsHide:true,input:JSON.stringify({scope_hint:secrets.scope_hint,resume_profile:secrets.resume_latest?(intern?'intern-live':'sorux-live'):null,compression:secrets.only}),encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}});if(lookup.status!==0)throw Object.assign(new Error('Scope unavailable or busy'),{code:'LOCAL_SCOPE_UNAVAILABLE'});scope=JSON.parse(lookup.stdout);console.log(JSON.stringify({stage:'scope',source:'local-imported',total_messages:scope.total}));}
+ else{fs.mkdirSync(directory,{recursive:true});const seed=cp.spawnSync(PYTHON,[...pythonArgs,path.join(root,'scripts/live-fixture.py'),directory],{cwd:root,windowsHide:true,encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}});if(seed.status!==0)throw Object.assign(new Error('Seed failed'),{code:'SEED_FAILED'});}
+ const core=cp.spawn(PYTHON,[...pythonArgs,path.join(root,'src/core/assistant_core.py'),'--data-dir',directory],{cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PYTHONUTF8:'1'}});
  let next=0;const pending=new Map();readline.createInterface({input:core.stdout}).on('line',line=>{try{const value=JSON.parse(line),entry=pending.get(value.id);if(!entry)return;pending.delete(value.id);value.error?entry.reject(Object.assign(new Error('Core request failed'),{code:value.error.code})):entry.resolve(value.result);}catch{}});
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});core.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});
  const {generate}=require('../src/desktop/main/model-gateway');const {createAICoordinator}=require('../src/desktop/main/ai-coordinator');
@@ -56,7 +56,7 @@ async function syntheticAcceptance(secrets){
    }catch(error){outcomes.push({compression,limit,ok:false,code:error.code||'LIVE_FAILED'});console.log(JSON.stringify({stage:'result',...outcomes.at(-1)}));break;}
   }
   const after=await meter();const report={at:new Date().toISOString(),model:profile.model,provider:intern?'intern':'sorux',scope:local?'local-imported':'synthetic',outcomes,requests,largest_request_bytes:largestRequestBytes,largest_chunk_messages:largestChunkMessages,largest_input_tokens:largestInputTokens,reported_debit:intern?null:after.used-before.used,billing_unit:after.unit,spend_limit:intern?null:30};fs.writeFileSync(path.join(root,'build/qa/live-volume-'+(intern?'intern-':'')+(local?'local':'synthetic')+(secrets.only?'-'+secrets.only:'')+(secrets.hierarchical?'-hierarchical':'')+'.json'),JSON.stringify(report,null,2));
- }finally{core.stdin.end();try{if(local){const restore=cp.spawnSync(PYTHON,['scripts/live-scope.py',directory,'--restore'],{cwd:root,windowsHide:true,input:JSON.stringify(scope),encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}});console.log(JSON.stringify({stage:'settings_restored',ok:restore.status===0}));}}finally{setTimeout(()=>core.kill(),1000).unref();if(!intern){const latest=await meter();state=require('./live-spend.cjs').settle(latest,state);state.run_open=false;fs.writeFileSync(statePath,JSON.stringify(state));}}}
+ }finally{core.stdin.end();try{if(local){const restore=cp.spawnSync(PYTHON,[...pythonArgs,path.join(root,'scripts/live-scope.py'),directory,'--restore'],{cwd:root,windowsHide:true,input:JSON.stringify(scope),encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}});console.log(JSON.stringify({stage:'settings_restored',ok:restore.status===0}));}}finally{setTimeout(()=>core.kill(),1000).unref();if(!intern){const latest=await meter();state=require('./live-spend.cjs').settle(latest,state);state.run_open=false;fs.writeFileSync(statePath,JSON.stringify(state));}}}
 }
 async function discover(secrets){
  for(const [name,base] of [['intern','https://discovery-api.intern-ai.org.cn/v1'],['minimax','https://api.minimaxi.com/v1'],['sorux','https://app.soruxgpt.com/api/codex']]){

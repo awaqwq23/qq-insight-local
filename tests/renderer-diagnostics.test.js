@@ -18,7 +18,7 @@ app.whenReady().then(async()=>{
    window.qqInsight.reportDiagnostic({kind:'script-error',message:'synthetic-private-text'});
    setTimeout(()=>{throw new Error('synthetic-private-text');},0);
    Promise.reject(new Error('synthetic-private-text'));
-   const image=new Image();image.src='file:///__qq_synthetic_missing_image__.png';document.body.append(image);
+   const image=new Image();image.src='./__qq_synthetic_missing_image__.png';document.body.append(image);
   `);
   const deadline=Date.now()+5000;
   while(events.length<3&&Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,20));

@@ -31,7 +31,8 @@ async function isQQRunning() {
 }
 
 async function findRunningQQPath() {
-  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (!process.env.SystemRoot || !path.isAbsolute(process.env.SystemRoot)) return '';
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const result = await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
     "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Get-Process -Name QQ -ErrorAction SilentlyContinue | Where-Object Path | Select-Object -First 1 -ExpandProperty Path"], { timeout: 10000 });
   const candidate = result.stdout.trim().split(/\r?\n/)[0];
@@ -100,7 +101,8 @@ function collectLocalProgramQQCandidates(programsDir, maxDepth = 3) {
 
 async function discoverSystemQQCandidates() {
   if (process.platform !== 'win32') return [];
-  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (!process.env.SystemRoot || !path.isAbsolute(process.env.SystemRoot)) return [];
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = [
     '$ErrorActionPreference="SilentlyContinue";',
     '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);',
@@ -160,13 +162,14 @@ function rankQQCandidates(candidates) {
 }
 
 function commonDriveQQCandidates() {
+  const installed = (base, ...parts) => base && path.isAbsolute(base) ? path.join(base, ...parts) : null;
   const candidates = [
     process.env.QQ_INSIGHT_QQ_EXE,
-    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tencent', 'QQNT', 'QQ.exe'),
-    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Tencent', 'QQNT', 'QQ.exe'),
-    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'talk', 'QQ.exe'),
-    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'QQ', 'QQ.exe'),
-    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tencent', 'QQNT', 'QQ.exe'),
+    installed(process.env.ProgramFiles, 'Tencent', 'QQNT', 'QQ.exe'),
+    installed(process.env['ProgramFiles(x86)'], 'Tencent', 'QQNT', 'QQ.exe'),
+    installed(process.env['ProgramFiles(x86)'], 'talk', 'QQ.exe'),
+    installed(process.env.LOCALAPPDATA, 'Programs', 'QQ', 'QQ.exe'),
+    installed(process.env.LOCALAPPDATA, 'Programs', 'Tencent', 'QQNT', 'QQ.exe'),
   ].filter(Boolean);
   if (process.platform === 'win32') {
     for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {

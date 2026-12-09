@@ -53,7 +53,7 @@ class CoreTest(unittest.TestCase):
             int_field(45002, 2), int_field(45003, 1),
             field(45402, b"photo.jpg"), int_field(45411, 640), int_field(45412, 480),
             field(45406, bytes.fromhex("00112233445566778899aabbccddeeff")),
-            field(45812, b"C:\\QQData\\photo.jpg"),
+            field(45812, b"QQData\\photo.jpg"),
         ))
         details = decode_message_details(field(40800, segment), 2)
         self.assertEqual(details["text"], "[图片: photo.jpg]")

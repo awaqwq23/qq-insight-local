@@ -70,7 +70,7 @@ class WorkspaceTest(unittest.TestCase):
         folder = self.root / 'new-cache'; folder.mkdir()
         (folder / (digest + '#中文.png')).write_bytes(png)
         message = self.service.list_messages(self.conversation, limit=1)['items'][0]
-        item = {'type':'image','md5':digest,'filename':'old-name.png','local_path':'Z:/other-pc/missing.png'}
+        item = {'type':'image','md5':digest,'filename':'old-name.png','local_path':str(self.root / 'other-pc' / 'missing.png')}
         with self.service.storage.connect() as conn:
             conn.execute('UPDATE messages SET media_json=? WHERE id=?', (json.dumps([item]), message['id']))
         self.service.configure_media_roots('synthetic-a',str(folder))

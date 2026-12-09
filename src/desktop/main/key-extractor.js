@@ -165,8 +165,11 @@ function extractNtqqDatabaseKey(options = {}) {
     }));
   }
 
+  if (!process.env.SystemRoot || !path.isAbsolute(process.env.SystemRoot)) {
+    return Promise.reject(Object.assign(new Error('无法确定 Windows 系统目录。'), {code: 'KEY_HELPER_START_FAILED'}));
+  }
   const powershell = path.join(
-    process.env.SystemRoot || 'C:\\Windows',
+    process.env.SystemRoot,
     'System32',
     'WindowsPowerShell',
     'v1.0',
